@@ -65,12 +65,45 @@
   "build": {
     "appId": "com.dbcompare.app",
     "productName": "DBCompare",
+    "icon": "build/icons/icon.png",
     "files": [
       "dist/DBCompare/browser/**/*",
+      "build/icons/**/*",
       "electron-main.cjs",
       "electron-preload.cjs",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "build/icons/icon.ico",
+        "to": "icons/icon.ico"
+      },
+      {
+        "from": "build/icons/icon.png",
+        "to": "icons/icon.png"
+      },
+      {
+        "from": "build/icons/icon.icns",
+        "to": "icons/icon.icns"
+      }
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "build/icons/icon.icns"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icons/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "installerIcon": "build/icons/icon.ico",
+      "uninstallerIcon": "build/icons/icon.ico",
+      "installerHeaderIcon": "build/icons/icon.ico"
+    },
     "publish": [
       {
         "provider": "github",

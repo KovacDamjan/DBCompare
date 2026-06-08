@@ -538,11 +538,16 @@ function setUpdateState(nextState) {
 }
 
 function createWindow() {
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'icons', process.platform === 'darwin' ? 'icon.icns' : 'icon.png')
+    : path.join(__dirname, 'build', 'icons', process.platform === 'darwin' ? 'icon.icns' : 'icon.png');
+
   mainWindow = new BrowserWindow({
     width: 1680,
     height: 1020,
     backgroundColor: '#08101f',
     title: 'DBCompare',
+    icon: iconPath,
     show: false,
     fullscreen: true,
     autoHideMenuBar: true,
