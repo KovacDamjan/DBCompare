@@ -1,0 +1,404 @@
+<div class="shell">
+  <header class="app-chrome">
+    <div class="chrome-topbar">
+      <div class="app-identity">
+        <div class="app-mark">DB</div>
+        <div class="identity-copy">
+          <p class="eyebrow">Desktop PostgreSQL compare tool</p>
+          <h1>{{ appTitle() }}</h1>
+          <p class="hero-copy">{{ appInfoLabel() }}</p>
+        </div>
+      </div>
+
+      <div class="chrome-status">
+        <span class="chip accent">{{ directionLabel() }}</span>
+        <span class="chip subtle">Pending {{ pendingActions() }}</span>
+        <span class="chip">{{ summary().total }} objects</span>
+        <button type="button" class="ghost compact" (click)="refreshDemoDiffs()">Demo</button>
+      </div>
+    </div>
+
+    <div class="command-bar">
+      <section class="command-group">
+        <p class="command-title">Workspace</p>
+        <div class="command-grid">
+          <label class="command-field">
+            <span>Profile</span>
+            <input [ngModel]="profileNameDraft()" (ngModelChange)="selectProfileDraftName($event)" />
+          </label>
+          <label class="command-field">
+            <span>Saved</span>
+            <select [ngModel]="selectedProfileId()" (ngModelChange)="loadWorkspaceProfile($event)">
+              <option value="">Select profile</option>
+              @for (profile of workspaceProfiles(); track profile.id) {
+                <option [ngValue]="profile.id">{{ profile.name }}</option>
+              }
+            </select>
+          </label>
+        </div>
+        <div class="command-actions">
+          <button type="button" class="ghost compact" (click)="saveWorkspaceProfile()">Save</button>
+          <button type="button" class="ghost compact" (click)="exportWorkspaceProfiles()">Export</button>
+          <button type="button" class="ghost compact" (click)="openProfileImportDialog()">Import</button>
+          <button
+            type="button"
+            class="ghost danger compact"
+            (click)="deleteWorkspaceProfile(selectedProfileId())"
+            [disabled]="!selectedProfileId()"
+          >
+            Delete
+          </button>
+        </div>
+      </section>
+
+      <section class="command-group">
+        <p class="command-title">Compare</p>
+        <div class="command-actions">
+          <button
+            type="button"
+            class="ribbon-toggle"
+            [class.active]="compareDirection() === 'source-to-target'"
+            (click)="setCompareDirection('source-to-target')"
+          >
+            Current state -> Reference
+          </button>
+          <button
+            type="button"
+            class="ribbon-toggle"
+            [class.active]="compareDirection() === 'target-to-source'"
+            (click)="setCompareDirection('target-to-source')"
+          >
+            Reference -> Current state
+          </button>
+          <button type="button" class="ghost compact" (click)="swapSides()">Swap</button>
+          <button type="button" class="primary compact" (click)="compareNow()">Load &amp; Compare</button>
+        </div>
+        <p class="command-note compare-note" [style.color]="compareNotice() ? '#ffcf7a' : null">
+          {{ compareNotice() || 'Refresh both databases before inspecting differences.' }}
+        </p>
+      </section>
+
+      <section class="command-group">
+        <p class="command-title">Merge</p>
+        <div class="command-actions">
+          <button type="button" class="primary compact" (click)="generatePatchPreview()">Preview Selected</button>
+          <button type="button" class="ghost compact" (click)="generateBatchPatchPreview()">Preview All</button>
+          <button type="button" class="ghost compact" (click)="exportPatchPreview()">Export Selected</button>
+          <button type="button" class="ghost compact" (click)="exportBatchPatchPreview()">Export All</button>
+          <button type="button" class="primary compact" (click)="applySelectedChanges()">Apply</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('keep_source')">Keep Current</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('keep_target')">Keep Reference</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('manual_merge')">Manual</button>
+        </div>
+      </section>
+
+      <section class="command-group command-update" *ngIf="updateStatus() as update">
+        <p class="command-title">Updates</p>
+        <div class="command-actions">
+          <button type="button" class="ghost compact" (click)="checkForUpdates()" [disabled]="update.checking">
+            {{ update.checking ? 'Checking...' : 'Check' }}
+          </button>
+          <button type="button" class="ghost compact" (click)="downloadUpdate()" [disabled]="!update.available || update.downloading">
+            {{ update.downloading ? 'Downloading...' : 'Download' }}
+          </button>
+          <button type="button" class="primary compact" (click)="installUpdate()" [disabled]="!update.downloaded || update.installing">
+            {{ update.installing ? 'Installing...' : 'Install' }}
+          </button>
+        </div>
+        <p class="command-note">{{ updateLabel() }}</p>
+      </section>
+    </div>
+    <input
+      #profileImportInput
+      type="file"
+      accept="application/json,.json"
+      hidden
+      (change)="importWorkspaceProfilesFromFile($event)"
+    />
+  </header>
+
+  <section class="connections-strip">
+    <aside class="panel connection-panel compact">
+      <div class="panel-head">
+        <div>
+          <p class="panel-kicker">{{ currentSideLabel() }}</p>
+          <h2>Connection</h2>
+        </div>
+        <span class="badge source">{{ source().testStatus }}</span>
+      </div>
+      <div class="compact-grid">
+        <label>
+          <span>Host</span>
+          <input [ngModel]="source().host" (ngModelChange)="updateConnection('source', 'host', $event)" />
+        </label>
+        <label>
+          <span>Database</span>
+          <input [ngModel]="source().database" (ngModelChange)="updateConnection('source', 'database', $event)" />
+        </label>
+        <label>
+          <span>User</span>
+          <input [ngModel]="source().username" (ngModelChange)="updateConnection('source', 'username', $event)" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input
+            type="password"
+            [ngModel]="source().password"
+            (ngModelChange)="updateConnection('source', 'password', $event)"
+          />
+        </label>
+      </div>
+      <div class="panel-actions">
+        <button type="button" class="ghost compact" (click)="testSideConnection('source')">Test</button>
+      </div>
+      <p class="status-line">{{ source().snapshotMessage || formatConnectionLabel(source()) }}</p>
+    </aside>
+
+    <aside class="panel connection-panel compact">
+      <div class="panel-head">
+        <div>
+          <p class="panel-kicker">{{ referenceSideLabel() }}</p>
+          <h2>Connection</h2>
+        </div>
+        <span class="badge target">{{ target().testStatus }}</span>
+      </div>
+      <div class="compact-grid">
+        <label>
+          <span>Host</span>
+          <input [ngModel]="target().host" (ngModelChange)="updateConnection('target', 'host', $event)" />
+        </label>
+        <label>
+          <span>Database</span>
+          <input [ngModel]="target().database" (ngModelChange)="updateConnection('target', 'database', $event)" />
+        </label>
+        <label>
+          <span>User</span>
+          <input [ngModel]="target().username" (ngModelChange)="updateConnection('target', 'username', $event)" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input
+            type="password"
+            [ngModel]="target().password"
+            (ngModelChange)="updateConnection('target', 'password', $event)"
+          />
+        </label>
+      </div>
+      <div class="panel-actions">
+        <button type="button" class="ghost compact" (click)="testSideConnection('target')">Test</button>
+      </div>
+      <p class="status-line">{{ target().snapshotMessage || formatConnectionLabel(target()) }}</p>
+    </aside>
+  </section>
+
+  <section class="workbench" [style.grid-template-columns]="workbenchColumns()">
+    <aside class="panel explorer-panel">
+      <div class="panel-head">
+        <div>
+          <p class="panel-kicker">Explorer</p>
+          <h2>Objects</h2>
+        </div>
+        <div class="panel-head-actions">
+          <button type="button" class="ghost compact equal-toggle" [class.active]="!showEqualNodes()" (click)="toggleEqualNodesVisibility()">
+            {{ showEqualNodes() ? 'Hide equal' : 'Show equal' }}
+          </button>
+          <span class="badge subtle">{{ visibleObjectCount() }} visible</span>
+          <span class="badge subtle">{{ pendingActions() }} pending</span>
+        </div>
+      </div>
+
+      <div class="legend">
+        @for (status of statusLegend; track status) {
+          <span class="legend-item" [ngClass]="statusClass(displayStatus(status))">
+            {{ STATUS_LABELS[displayStatus(status)] }}
+          </span>
+        }
+      </div>
+
+      <div class="diff-list explorer-list" role="list">
+        @for (node of visibleDiffTree(); track trackById($index, node)) {
+          <div class="schema-block" role="listitem">
+              <button
+              type="button"
+              class="schema-row"
+              [ngClass]="treeRowClass(node.status, node.selectedAction)"
+              [class.selected]="selectedNodeId() === node.id"
+              (click)="toggleNodeExpansion(node.id); selectNode(node.id)"
+            >
+              <span class="tree-caret">{{ isExpanded(node.id) ? '▾' : '▸' }}</span>
+              <span class="status-rail" [ngClass]="statusClass(displayStatus(node.status))"></span>
+              <span class="row-title">{{ node.path }}</span>
+              <span class="row-flags">
+                <span class="presence source-presence">{{ sourcePresenceLabel(node) }}</span>
+                <span class="presence target-presence">{{ targetPresenceLabel(node) }}</span>
+              </span>
+              <span class="badge" [ngClass]="statusClass(displayStatus(node.status))">
+                {{ STATUS_LABELS[displayStatus(node.status)] }}
+              </span>
+            </button>
+
+            @if (isExpanded(node.id)) {
+              <div class="child-list">
+                @for (group of flatChildren(node); track trackById($index, group)) {
+                  <button
+                    type="button"
+                    class="type-row"
+                    [ngClass]="treeRowClass(group.status, group.selectedAction)"
+                    [class.selected]="selectedNodeId() === group.id"
+                    (click)="toggleNodeExpansion(group.id); selectNode(group.id)"
+                  >
+                    <span class="tree-caret">{{ isExpanded(group.id) ? '▾' : '▸' }}</span>
+                    <span class="status-rail" [ngClass]="statusClass(displayStatus(group.status))"></span>
+                    <span class="row-title">{{ group.name }}</span>
+                    <span class="row-summary">{{ summaryLine(group) }}</span>
+                    <span class="badge" [ngClass]="statusClass(displayStatus(group.status))">
+                      {{ STATUS_LABELS[displayStatus(group.status)] }}
+                    </span>
+                  </button>
+
+                  @if (isExpanded(group.id)) {
+                    <div class="object-list">
+                      @for (child of flatChildren(group); track trackById($index, child)) {
+                        <button
+                          type="button"
+                          class="diff-row"
+                          [ngClass]="treeRowClass(child.status, child.selectedAction)"
+                          [class.selected]="selectedNodeId() === child.id"
+                          (click)="child.children.length ? toggleNodeExpansion(child.id) : null; selectNode(child.id)"
+                        >
+                          <span class="tree-caret">{{ child.children.length ? (isExpanded(child.id) ? '▾' : '•') : '•' }}</span>
+                          <span class="status-rail" [ngClass]="statusClass(displayStatus(child.status))"></span>
+                          <span class="row-title">{{ child.name }}</span>
+                          <span class="row-kind">{{ child.type }}</span>
+                          <span class="row-summary">{{ summaryLine(child) }}</span>
+                          <span class="badge" [ngClass]="statusClass(displayStatus(child.status))">
+                            {{ STATUS_LABELS[displayStatus(child.status)] }}
+                          </span>
+                        </button>
+                      }
+                    </div>
+                  }
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </aside>
+
+    <div
+      class="splitter"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="Resize explorer panel"
+      (mousedown)="startExplorerResize($event)"
+    ></div>
+
+    <main class="panel editor-panel">
+      <div class="panel-head">
+        <div>
+          <p class="panel-kicker">Editor</p>
+          <h2>DDL comparison</h2>
+        </div>
+        <div class="panel-head-actions">
+          <button type="button" class="ghost compact" (click)="swapSides()">Swap</button>
+          <button type="button" class="primary compact" (click)="generatePatchPreview()">Preview Selected</button>
+          <button type="button" class="ghost compact" (click)="generateBatchPatchPreview()">Preview All</button>
+          <button type="button" class="ghost compact" (click)="exportPatchPreview()">Export Selected</button>
+          <button type="button" class="ghost compact" (click)="exportBatchPatchPreview()">Export All</button>
+          <button type="button" class="primary compact" (click)="applySelectedChanges()">Apply</button>
+        </div>
+      </div>
+
+      @if (selectedNode(); as node) {
+        <div class="editor-meta">
+          <div>
+            <p class="editor-title">{{ node.name }}</p>
+            <p class="editor-subtitle">{{ node.path }} · {{ ACTION_LABELS[node.selectedAction] }}</p>
+          </div>
+          <div class="editor-chips">
+            <span class="chip">{{ STATUS_LABELS[displayStatus(node.status)] }}</span>
+            <span class="chip accent">{{ directionLabel() }}</span>
+          </div>
+        </div>
+
+        <div class="editor-toolbar">
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('keep_source')">Keep Current</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('keep_target')">Keep Reference</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('apply_source_to_target')">Current -> Reference</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('apply_target_to_source')">Reference -> Current</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('manual_merge')">Manual</button>
+          <button type="button" class="ghost compact" (click)="setActionForSelectedNode('skip')">Skip</button>
+        </div>
+
+        <div class="ddl-compare editor-compare">
+          <section class="editor-side">
+            <span class="ddl-side source-side">{{ currentSideLabel() }}</span>
+            @if (ddlDiffRows().length) {
+              <div class="ddl-diff-grid">
+                @for (row of ddlDiffRows(); track $index) {
+                  <div class="ddl-diff-row" [ngClass]="ddlRowClass(row.status)">
+                    <span class="ddl-line-number">{{ row.leftLine ?? '' }}</span>
+                    <pre class="ddl-line source" [ngClass]="ddlRowClass(row.status)" [innerHTML]="row.leftHtml || '&nbsp;'"></pre>
+                  </div>
+                }
+              </div>
+            } @else {
+              <pre>No source DDL.</pre>
+            }
+          </section>
+
+          <section class="editor-side">
+            <span class="ddl-side target-side">{{ referenceSideLabel() }}</span>
+            @if (ddlDiffRows().length) {
+              <div class="ddl-diff-grid">
+                @for (row of ddlDiffRows(); track $index) {
+                  <div class="ddl-diff-row" [ngClass]="ddlRowClass(row.status)">
+                    <span class="ddl-line-number">{{ row.rightLine ?? '' }}</span>
+                    <pre class="ddl-line target" [ngClass]="ddlRowClass(row.status)" [innerHTML]="row.rightHtml || '&nbsp;'"></pre>
+                  </div>
+                }
+              </div>
+            } @else {
+              <pre>No target DDL.</pre>
+            }
+          </section>
+        </div>
+      } @else {
+        <p class="empty-state">
+          {{ pendingActions() === 0 ? 'No differences to inspect.' : 'Select an object from the explorer to inspect DDL differences.' }}
+        </p>
+      }
+
+      <div class="summary-card patch-card">
+        <p class="panel-kicker">Patch preview · {{ patchPreviewScopeLabel() }}</p>
+        @if (patchPreviewLines().length) {
+          <pre class="patch-preview">
+            @for (line of patchPreviewLines(); track $index) {
+              <span class="patch-line" [ngClass]="'patch-' + line.kind" [innerHTML]="line.html"></span>
+              @if (!$last) {
+                <br />
+              }
+            }
+          </pre>
+        } @else {
+          <pre class="patch-preview">Press Preview to inspect selected actions.</pre>
+        }
+      </div>
+    </main>
+  </section>
+
+  <footer class="function-bar">
+    <button type="button" class="ghost compact" (click)="generatePatchPreview()">F3 View Sel</button>
+    <button type="button" class="ghost compact" (click)="generateBatchPatchPreview()">F10 View All</button>
+    <button type="button" class="ghost compact" (click)="setActionForSelectedNode('manual_merge')">F4 Edit</button>
+    <button type="button" class="ghost compact" (click)="deploySelectedToTarget()">F5 Deploy Current -> Reference</button>
+    <button type="button" class="ghost compact" (click)="deploySelectedToSource()">F6 Deploy Reference -> Current</button>
+    <button type="button" class="ghost compact" (click)="expandAllNodes()">F7 Expand</button>
+    <button type="button" class="ghost compact" (click)="collapseAllNodes()">F8 Collapse</button>
+    <button type="button" class="ghost compact" (click)="toggleEqualNodesVisibility()">F9 Equal</button>
+    <button type="button" class="ghost compact" (click)="swapSides()">Swap</button>
+    <button type="button" class="ghost compact" (click)="applySelectedChanges()">Apply</button>
+  </footer>
+</div>

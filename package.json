@@ -1,0 +1,84 @@
+{
+  "name": "dbcompare",
+  "version": "0.1.0",
+  "description": "Desktop database compare tool for PostgreSQL",
+  "main": "electron-main.cjs",
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test",
+    "start:angular": "ng serve --port 4200",
+    "start:electron": "wait-on http://localhost:4200 && cross-env ELECTRON_START_URL=http://localhost:4200 electron .",
+    "desktop:dev": "npm-run-all -p start:angular start:electron",
+    "desktop:build": "node ./scripts/desktop-build.cjs",
+    "desktop:build:quick": "ng build --base-href ./ && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false WIN_CSC_LINK= WIN_CSC_KEY_PASSWORD= electron-builder",
+    "desktop:build:full-icon": "ng build --base-href ./ && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false WIN_CSC_LINK= WIN_CSC_KEY_PASSWORD= electron-builder --config.win.signAndEditExecutable=true",
+    "desktop:publish:github": "node ./scripts/publish-github.cjs",
+    "desktop:publish:github:current-tag": "cross-env PUBLISH_CURRENT_TAG=1 node ./scripts/publish-github.cjs"
+  },
+  "prettier": {
+    "printWidth": 100,
+    "singleQuote": true,
+    "overrides": [
+      {
+        "files": "*.html",
+        "options": {
+          "parser": "angular"
+        }
+      }
+    ]
+  },
+  "private": true,
+  "dependencies": {
+    "@angular/common": "^20.3.0",
+    "@angular/compiler": "^20.3.0",
+    "@angular/core": "^20.3.0",
+    "@angular/forms": "^20.3.0",
+    "@angular/platform-browser": "^20.3.0",
+    "@angular/router": "^20.3.0",
+    "electron-updater": "^6.3.9",
+    "pg": "^8.18.0",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0",
+    "zone.js": "~0.15.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^20.3.17",
+    "@angular/cli": "^20.3.17",
+    "@angular/compiler-cli": "^20.3.0",
+    "cross-env": "^10.1.0",
+    "@types/jasmine": "~5.1.0",
+    "electron": "^37.3.1",
+    "electron-builder": "^26.8.1",
+    "jasmine-core": "~5.9.0",
+    "karma": "~6.4.0",
+    "karma-chrome-launcher": "~3.2.0",
+    "karma-coverage": "~2.2.0",
+    "karma-jasmine": "~5.1.0",
+    "karma-jasmine-html-reporter": "~2.1.0",
+    "npm-run-all": "^4.1.5",
+    "wait-on": "^9.0.4",
+    "typescript": "~5.9.2"
+  },
+  "build": {
+    "appId": "com.dbcompare.app",
+    "productName": "DBCompare",
+    "files": [
+      "dist/DBCompare/browser/**/*",
+      "electron-main.cjs",
+      "electron-preload.cjs",
+      "package.json"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "KovacDamjan",
+        "repo": "DBCompare",
+        "private": false,
+        "releaseType": "release"
+      }
+    ]
+  }
+}
