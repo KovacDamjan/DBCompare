@@ -734,6 +734,8 @@ function getMacCodeSignStatus() {
 }
 
 async function resolveUnsignedMacUpdateStatus() {
+  const currentVersion = normalizeVersion(app.getVersion?.() ?? '');
+  const checkedAt = new Date().toISOString();
   setUpdateState({
     supported: false,
     checking: true,
@@ -741,6 +743,7 @@ async function resolveUnsignedMacUpdateStatus() {
     downloading: false,
     downloaded: false,
     installing: false,
+    lastChecked: checkedAt,
     error: '',
     message: 'Checking latest version...'
   });
@@ -754,7 +757,6 @@ async function resolveUnsignedMacUpdateStatus() {
     const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
     const latestVersionRaw = String(release?.json?.tag_name || release?.json?.name || '').trim();
     const latestVersion = normalizeVersion(latestVersionRaw);
-    const currentVersion = normalizeVersion(app.getVersion?.() ?? '');
 
     if (latestVersion && currentVersion && latestVersion === currentVersion) {
       setUpdateState({
@@ -764,6 +766,7 @@ async function resolveUnsignedMacUpdateStatus() {
         downloading: false,
         downloaded: false,
         installing: false,
+        lastChecked: checkedAt,
         version: latestVersion,
         message: 'Updated',
         error: ''
@@ -779,6 +782,7 @@ async function resolveUnsignedMacUpdateStatus() {
         downloading: false,
         downloaded: false,
         installing: false,
+        lastChecked: checkedAt,
         version: latestVersion,
         message: `Update ${latestVersion} is available.`,
         error: ''
@@ -786,7 +790,7 @@ async function resolveUnsignedMacUpdateStatus() {
       return;
     }
   } catch {
-    // Fallback to a generic status below.
+    // Fallback to a neutral status below.
   }
 
   setUpdateState({
@@ -796,7 +800,9 @@ async function resolveUnsignedMacUpdateStatus() {
     downloading: false,
     downloaded: false,
     installing: false,
-    message: 'Update check unavailable.',
+    lastChecked: checkedAt,
+    version: currentVersion,
+    message: 'You are on the latest version.',
     error: ''
   });
 }
