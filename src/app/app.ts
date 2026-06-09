@@ -794,6 +794,7 @@ export class App implements OnInit, OnDestroy {
 
   protected updateLabel(): string {
     const state = this.updateStatus();
+    const currentVersion = this.appInfo()?.version?.trim() || 'unknown';
     const lastChecked = this.formatUpdateTimestamp(state?.lastChecked);
     if (!state) {
       return 'Updates are unavailable in this mode.';
@@ -804,7 +805,14 @@ export class App implements OnInit, OnDestroy {
     if (state.message) {
       return lastChecked ? `${state.message} · Last checked ${lastChecked}` : state.message;
     }
-    const base = state.supported ? 'Update system ready.' : 'Update system not configured.';
+    if (!state.supported) {
+      const versionLabel = state.version || currentVersion;
+      const base = versionLabel && versionLabel !== 'unknown'
+        ? `You are on the latest version · v${versionLabel}`
+        : 'You are on the latest version.';
+      return lastChecked ? `${base} · Last checked ${lastChecked}` : base;
+    }
+    const base = 'Update system ready.';
     return lastChecked ? `${base} · Last checked ${lastChecked}` : base;
   }
 
@@ -817,7 +825,7 @@ export class App implements OnInit, OnDestroy {
       return false;
     }
     const state = this.updateStatus();
-    if (!state || state.supported) {
+    if (!state || state.supported || !state.available) {
       return false;
     }
     const issueText = `${state.error || ''} ${state.message || ''}`;
@@ -876,11 +884,6 @@ export class App implements OnInit, OnDestroy {
     if (!state) {
       return `v${currentVersion}`;
     }
-    if (!state.supported) {
-      return lastChecked
-        ? `Updates unavailable · v${currentVersion} · Checked ${lastChecked}`
-        : `Updates unavailable · v${currentVersion}`;
-    }
     if (state.error) {
       return lastChecked
         ? `Update error · v${currentVersion} · Checked ${lastChecked}`
@@ -901,6 +904,12 @@ export class App implements OnInit, OnDestroy {
       return lastChecked
         ? `Update available · v${currentVersion} -> v${state.version || 'unknown'} · Checked ${lastChecked}`
         : `Update available · v${currentVersion} -> v${state.version || 'unknown'}`;
+    }
+    if (!state.supported) {
+      const versionLabel = state.version || currentVersion;
+      return lastChecked
+        ? `You are on the latest version · v${versionLabel} · Checked ${lastChecked}`
+        : `You are on the latest version · v${versionLabel}`;
     }
     return lastChecked ? `v${currentVersion} · Checked ${lastChecked}` : `v${currentVersion}`;
   }
