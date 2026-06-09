@@ -21,6 +21,7 @@ const updateState = {
   installing: false,
   version: '',
   progress: 0,
+  lastChecked: '',
   message: '',
   error: ''
 };
@@ -667,6 +668,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('checking-for-update', () => {
     setUpdateState({ checking: true, error: '', message: 'Checking for updates...' });
+    setUpdateState({ lastChecked: new Date().toISOString() });
   });
 
   autoUpdater.on('update-available', (info) => {

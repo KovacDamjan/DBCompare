@@ -9,6 +9,7 @@ type UpdateState = {
   installing: boolean;
   version: string;
   progress: number;
+  lastChecked: string;
   message: string;
   error: string;
 };
@@ -30,6 +31,7 @@ declare global {
         content: string;
         filters?: { name: string; extensions: string[] }[];
       }) => Promise<{ ok: boolean; canceled: boolean; path?: string; message: string }>;
+      getUpdateStatus: () => Promise<UpdateState>;
       checkForUpdates: () => Promise<UpdateState>;
       downloadUpdate: () => Promise<UpdateState>;
       installUpdate: () => Promise<UpdateState>;

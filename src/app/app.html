@@ -14,7 +14,7 @@
         <span class="chip accent">{{ directionLabel() }}</span>
         <span class="chip subtle">Pending {{ pendingActions() }}</span>
         <span class="chip">{{ summary().total }} objects</span>
-        <button type="button" class="ghost compact" (click)="refreshDemoDiffs()">Demo</button>
+        <span class="chip subtle" [ngClass]="updateBadgeClass()">{{ updateTopbarLabel() }}</span>
       </div>
     </div>
 
@@ -94,35 +94,21 @@
         </div>
       </section>
 
-      <section class="command-group command-update" *ngIf="updateStatus() as update">
+      <section class="command-group command-update">
         <p class="command-title">Updates</p>
-        <div class="command-actions">
-          <button type="button" class="ghost compact" (click)="downloadUpdate()" [disabled]="!update.available || update.downloading">
-            {{ update.downloading ? 'Downloading...' : 'Download' }}
-          </button>
-          <button type="button" class="primary compact" (click)="installUpdate()" [disabled]="!update.downloaded || update.installing">
-            {{ update.installing ? 'Installing...' : 'Install' }}
-          </button>
-        </div>
+        <p class="command-note compare-note">{{ updateLabel() }}</p>
+        @if (updateStatus()?.supported) {
+          <div class="command-actions">
+            <button type="button" class="ghost compact" (click)="downloadUpdate()" [disabled]="!updateStatus()?.available || updateStatus()?.downloading">
+              {{ updateStatus()?.downloading ? 'Downloading...' : 'Download' }}
+            </button>
+            <button type="button" class="primary compact" (click)="installUpdate()" [disabled]="!updateStatus()?.downloaded || updateStatus()?.installing">
+              {{ updateStatus()?.installing ? 'Installing...' : 'Install' }}
+            </button>
+          </div>
+        }
       </section>
     </div>
-    @if (showUpdateBanner()) {
-      <div class="summary-card update-banner" [ngClass]="updateBadgeClass()">
-        <div class="update-banner-head">
-          <div>
-            <p class="panel-kicker">Updates</p>
-            <h2>{{ updateBannerTitle() }}</h2>
-          </div>
-          <div class="update-banner-chips" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-            <span class="chip accent">{{ updateBadgeClass().replace('update-', '') }}</span>
-            @if (updateVersionComparisonLabel()) {
-              <span class="chip subtle">{{ updateVersionComparisonLabel() }}</span>
-            }
-          </div>
-        </div>
-        <p>{{ updateLabel() }}</p>
-      </div>
-    }
     <input
       #profileImportInput
       type="file"

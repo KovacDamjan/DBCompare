@@ -23,7 +23,6 @@ import {
 } from './db-model';
 
 type UiSide = 'source' | 'target';
-type AppMode = 'demo' | 'live';
 type AppInfo = { name: string; version: string; platform: string };
 type PatchPreviewScope = 'selected' | 'batch';
 type WorkspaceProfile = {
@@ -43,6 +42,7 @@ type UpdateState = {
   installing: boolean;
   version: string;
   progress: number;
+  lastChecked: string;
   message: string;
   error: string;
 };
@@ -158,7 +158,6 @@ function emptySummary(): DiffSummary {
 export class App implements OnInit, OnDestroy {
   @ViewChild('profileImportInput') private profileImportInput?: ElementRef<HTMLInputElement>;
   protected readonly appTitle = signal('DBCompare');
-  protected readonly appMode = signal<AppMode>('demo');
   protected readonly appInfo = signal<AppInfo | null>(null);
   protected readonly updateStatus = signal<UpdateState | null>(null);
   protected readonly source = signal<ConnectionState>(createConnectionState({ ...DEFAULT_SOURCE }));
@@ -268,12 +267,14 @@ export class App implements OnInit, OnDestroy {
     await this.loadWorkspaceState();
     const api = this.api();
     if (!api) {
-      this.appMode.set('demo');
-      this.loadDemoData();
       return;
     }
 
-    this.appMode.set('live');
+    try {
+      this.updateStatus.set(await api.getUpdateStatus());
+    } catch {
+      // Update status is optional in dev/browser mode.
+    }
     this.updateStatusUnsubscribe = api.onUpdateStatus((state) => {
       this.updateStatus.set(state);
     });
@@ -450,12 +451,6 @@ export class App implements OnInit, OnDestroy {
   }
 
   protected async compareNow(): Promise<void> {
-    if (this.appMode() === 'demo') {
-      this.compareNotice.set('');
-      this.loadDemoData();
-      return;
-    }
-
     if (!this.hasComparableConnection('source') || !this.hasComparableConnection('target')) {
       this.compareNotice.set('Both Current state and Reference databases are required to refresh and compare.');
       return;
@@ -739,11 +734,6 @@ export class App implements OnInit, OnDestroy {
     ).length;
   }
 
-  protected refreshDemoDiffs(): void {
-    this.loadDemoData();
-    this.patchPreview.set('');
-  }
-
   protected clearExecutionLog(): void {
     this.executionLog.set([]);
   }
@@ -773,10 +763,6 @@ export class App implements OnInit, OnDestroy {
     return `${summary.totalObjects} objects, ${summary.schemas} schemas`;
   }
 
-  protected isDemoMode(): boolean {
-    return this.appMode() === 'demo';
-  }
-
   protected appInfoLabel(): string {
     const info = this.appInfo();
     if (!info) {
@@ -785,18 +771,41 @@ export class App implements OnInit, OnDestroy {
     return `${info.name} v${info.version} on ${info.platform}`;
   }
 
+  protected appVersionLabel(): string {
+    const info = this.appInfo();
+    return `v${info?.version || 'unknown'}`;
+  }
+
+  protected formatUpdateTimestamp(value?: string | null): string {
+    const text = String(value ?? '').trim();
+    if (!text) {
+      return '';
+    }
+    const date = new Date(text);
+    if (Number.isNaN(date.getTime())) {
+      return text;
+    }
+    return new Intl.DateTimeFormat('sl-SI', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    }).format(date);
+  }
+
   protected updateLabel(): string {
     const state = this.updateStatus();
+    const lastChecked = this.formatUpdateTimestamp(state?.lastChecked);
     if (!state) {
       return 'Updates are unavailable in this mode.';
     }
     if (state.error) {
-      return state.error;
+      return lastChecked ? `${state.error} · Last checked ${lastChecked}` : state.error;
     }
     if (state.message) {
-      return state.message;
+      return lastChecked ? `${state.message} · Last checked ${lastChecked}` : state.message;
     }
-    return state.supported ? 'Update system ready.' : 'Update system not configured.';
+    const base = state.supported ? 'Update system ready.' : 'Update system not configured.';
+    return lastChecked ? `${base} · Last checked ${lastChecked}` : base;
   }
 
   protected updateBadgeClass(): string {
@@ -842,6 +851,42 @@ export class App implements OnInit, OnDestroy {
     return state.supported ? 'Update system ready' : 'Updates unavailable';
   }
 
+  protected updateTopbarLabel(): string {
+    const state = this.updateStatus();
+    const currentVersion = this.appInfo()?.version?.trim() || 'unknown';
+    const lastChecked = this.formatUpdateTimestamp(state?.lastChecked);
+    if (!state) {
+      return `v${currentVersion}`;
+    }
+    if (!state.supported) {
+      return lastChecked
+        ? `Updates unavailable · v${currentVersion} · Checked ${lastChecked}`
+        : `Updates unavailable · v${currentVersion}`;
+    }
+    if (state.error) {
+      return lastChecked
+        ? `Update error · v${currentVersion} · Checked ${lastChecked}`
+        : `Update error · v${currentVersion}`;
+    }
+    if (state.checking) {
+      return `Checking updates · v${currentVersion}`;
+    }
+    if (state.downloading) {
+      return `Downloading update · v${currentVersion}`;
+    }
+    if (state.downloaded) {
+      return lastChecked
+        ? `Update ready · v${currentVersion} -> v${state.version || 'unknown'} · Checked ${lastChecked}`
+        : `Update ready · v${currentVersion} -> v${state.version || 'unknown'}`;
+    }
+    if (state.available) {
+      return lastChecked
+        ? `Update available · v${currentVersion} -> v${state.version || 'unknown'} · Checked ${lastChecked}`
+        : `Update available · v${currentVersion} -> v${state.version || 'unknown'}`;
+    }
+    return lastChecked ? `v${currentVersion} · Checked ${lastChecked}` : `v${currentVersion}`;
+  }
+
   protected updateVersionComparisonLabel(): string {
     const info = this.appInfo();
     const state = this.updateStatus();
@@ -878,6 +923,7 @@ export class App implements OnInit, OnDestroy {
       installing: false,
       version: current?.version ?? '',
       progress: current?.progress ?? 0,
+      lastChecked: current?.lastChecked ?? '',
       message: 'Checking for updates...',
       error: ''
     }));
@@ -1345,83 +1391,6 @@ export class App implements OnInit, OnDestroy {
     this.setSideState(side, { ...current, snapshotStatus, snapshotMessage });
   }
 
-  private loadDemoData(): void {
-    this.sourceSnapshot.set(null);
-    this.targetSnapshot.set(null);
-    this.patchPreview.set('');
-    this.compareNotice.set('');
-    this.showEqualNodes.set(false);
-    this.diffTree.set([
-      {
-        id: 'schema|public',
-        type: 'schema',
-        name: 'public',
-        path: 'public',
-        status: 'changed',
-        sourceExists: true,
-        targetExists: true,
-        sourceLabel: 'Current state schema',
-        targetLabel: 'Reference schema',
-        selectedAction: 'skip',
-        canEditManually: false,
-        children: [
-          {
-            id: 'schema|public|group:table',
-            type: 'group',
-            name: 'Tables',
-            parentId: 'schema|public',
-            path: 'public.tables',
-            status: 'changed',
-            sourceExists: true,
-            targetExists: true,
-            sourceLabel: '1 object',
-            targetLabel: '1 object',
-            selectedAction: 'skip',
-            canEditManually: false,
-            metadata: { groupKey: 'table' },
-            children: [
-              {
-                id: 'table|public|customer',
-                type: 'table',
-                name: 'customer',
-                parentId: 'schema|public|group:table',
-                path: 'public.customer',
-                status: 'changed',
-                sourceExists: true,
-                targetExists: true,
-                sourceLabel: '12 columns',
-                targetLabel: '13 columns',
-                selectedAction: 'manual_merge',
-                canEditManually: true,
-                children: [
-                  {
-                    id: 'table|public|customer|column|email',
-                    type: 'column',
-                    name: 'email',
-                    parentId: 'table|public|customer',
-                    path: 'public.customer.email',
-                    status: 'changed',
-                    sourceExists: true,
-                    targetExists: true,
-                    sourceLabel: 'varchar(255)',
-                    targetLabel: 'varchar(320)',
-                    sourceValue: 'varchar(255)',
-                    targetValue: 'varchar(320)',
-                    selectedAction: 'apply_source_to_target',
-                    canEditManually: true,
-                    children: []
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    ]);
-    this.selectedNodeId.set('table|public|customer');
-    this.expandedNodeIds.set(this.collectDefaultExpandedNodeIds(this.diffTree()));
-  }
-
   private rebuildDiffTree(): void {
     const { nodes } = buildDiffTree(this.sourceSnapshot(), this.targetSnapshot());
     const previousActions = new Map<string, MergeAction>();
@@ -1556,9 +1525,6 @@ export class App implements OnInit, OnDestroy {
   }
 
   private async loadAfterApply(): Promise<void> {
-    if (this.appMode() !== 'live') {
-      return;
-    }
     await this.compareNow();
   }
 
