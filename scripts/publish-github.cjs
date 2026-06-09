@@ -42,7 +42,7 @@ function githubRequest(pathname, token, method = 'GET', body = null) {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
-          'User-Agent': 'DBCompare-publish-check',
+          'User-Agent': 'desktop-sql-visualizer-publish-check',
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
           ...(payload
@@ -88,7 +88,7 @@ function canCreateSymlinkOnWindows() {
     return true;
   }
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbcompare-publish-symlink-check-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsq-publish-symlink-check-'));
   const target = path.join(dir, 'target.txt');
   const link = path.join(dir, 'link.txt');
   try {
@@ -166,14 +166,6 @@ function buildAuthenticatedRemote(remoteName, username, password) {
   const remoteUrl =
     remoteUrlResp.code === 0 && remoteUrlResp.stdout ? String(remoteUrlResp.stdout).trim() : remoteName;
   return withHttpCredentials(remoteUrl, username, password) || remoteName;
-}
-
-function buildGitHubRepoRemote(owner, repo, token) {
-  const safeToken = String(token || '').trim();
-  if (!safeToken) {
-    throw new Error('Missing GitHub token.');
-  }
-  return `https://x-access-token:${safeToken}@github.com/${owner}/${repo}.git`;
 }
 
 function fetchTagsFromRemote(remoteName, username, password) {
@@ -498,32 +490,6 @@ function ensureCurrentTagOnPrivateRemote(tagName, privateRemote, privateGitUsern
   return { localCreated, localFetched, remotePushed };
 }
 
-function bootstrapGitHubRepositoryIfEmpty(owner, repo, token, defaultBranch) {
-  const repoRemote = buildGitHubRepoRemote(owner, repo, token);
-  const branchName = String(defaultBranch || 'main').trim() || 'main';
-  const lsRemoteResp = runCapture('git', ['ls-remote', '--heads', repoRemote, `refs/heads/${branchName}`]);
-  const hasBranch =
-    lsRemoteResp.code === 0 &&
-    lsRemoteResp.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .some((line) => line.endsWith(`refs/heads/${branchName}`));
-
-  if (hasBranch) {
-    return false;
-  }
-
-  console.log(`[publish] GitHub repository has no ${branchName} branch yet. Bootstrapping from local HEAD...`);
-  const pushResp = runCapture('git', ['push', repoRemote, `HEAD:refs/heads/${branchName}`]);
-  if (pushResp.code !== 0) {
-    throw new Error(
-      `Failed to bootstrap GitHub repository branch ${branchName}. ${pushResp.stderr || pushResp.stdout || ''}`.trim()
-    );
-  }
-  return true;
-}
-
 function getGitCommitSubjects(targetVersion) {
   const normalizedVersion = String(targetVersion || getPackageVersion()).trim();
   const currentTag = `v${normalizedVersion}`;
@@ -809,16 +775,6 @@ async function main() {
   }
   const targetBranch = String(repoResp.json?.default_branch || '').trim() || 'main';
 
-  try {
-    const repoEmpty = Boolean(repoResp.json?.empty) || Number(repoResp.json?.size ?? 0) === 0 || !targetBranch;
-    if (repoEmpty || !repoResp.json?.default_branch) {
-      bootstrapGitHubRepositoryIfEmpty(GH_OWNER, GH_REPO, GH_TOKEN, targetBranch || 'main');
-    }
-  } catch (error) {
-    console.error(`[publish] ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
-  }
-
   const releaseResult = await upsertGithubRelease(
     GH_OWNER,
     GH_REPO,
@@ -841,18 +797,11 @@ async function main() {
     GH_REPO,
     GH_TOKEN,
     GITHUB_TOKEN: GH_TOKEN,
-    GITHUB_RELEASE_TOKEN: GH_TOKEN
+    GITHUB_RELEASE_TOKEN: GH_TOKEN,
+    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+    WIN_CSC_LINK: '',
+    WIN_CSC_KEY_PASSWORD: ''
   };
-
-  if (process.platform === 'win32') {
-    childEnv.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
-    childEnv.WIN_CSC_LINK = '';
-    childEnv.WIN_CSC_KEY_PASSWORD = '';
-  } else {
-    delete childEnv.CSC_IDENTITY_AUTO_DISCOVERY;
-    delete childEnv.WIN_CSC_LINK;
-    delete childEnv.WIN_CSC_KEY_PASSWORD;
-  }
 
   console.log('[publish] Preflight OK. Running Angular build...');
   let code = run('npx', ['ng', 'build', '--base-href', './'], childEnv);

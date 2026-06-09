@@ -97,16 +97,6 @@
       <section class="command-group command-update">
         <p class="command-title">Updates</p>
         <p class="command-note compare-note">{{ updateLabel() }}</p>
-        @if (updateStatus()?.supported) {
-          <div class="command-actions">
-            <button type="button" class="ghost compact" (click)="downloadUpdate()" [disabled]="!updateStatus()?.available || updateStatus()?.downloading">
-              {{ updateStatus()?.downloading ? 'Downloading...' : 'Download' }}
-            </button>
-            <button type="button" class="primary compact" (click)="installUpdate()" [disabled]="!updateStatus()?.downloaded || updateStatus()?.installing">
-              {{ updateStatus()?.installing ? 'Installing...' : 'Install' }}
-            </button>
-          </div>
-        }
       </section>
     </div>
     <input

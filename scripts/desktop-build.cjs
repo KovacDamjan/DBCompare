@@ -12,19 +12,12 @@ function run(cmd, args, opts = {}) {
 function withBuilderEnv(base = {}) {
   const env = {
     ...process.env,
+    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+    WIN_CSC_LINK: '',
+    WIN_CSC_KEY_PASSWORD: '',
     ...base
   };
 
-  if (process.platform === 'win32') {
-    env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
-    env.WIN_CSC_LINK = '';
-    env.WIN_CSC_KEY_PASSWORD = '';
-    return env;
-  }
-
-  delete env.CSC_IDENTITY_AUTO_DISCOVERY;
-  delete env.WIN_CSC_LINK;
-  delete env.WIN_CSC_KEY_PASSWORD;
   return env;
 }
 
