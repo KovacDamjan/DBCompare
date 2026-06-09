@@ -690,6 +690,38 @@ function downloadFileWithRedirect(url, destinationPath, redirectCount = 0) {
   });
 }
 
+async function downloadLatestDmgFromGithub() {
+  const config = readAppUpdateConfig();
+  if (!config?.owner || !config?.repo) {
+    throw new Error('Unable to resolve GitHub owner/repo for updates.');
+  }
+
+  const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
+  const assets = Array.isArray(release?.json?.assets) ? release.json.assets : [];
+  if (!assets.length) {
+    throw new Error('No assets found on the latest release.');
+  }
+
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const dmgCandidates = assets.filter(
+    (asset) =>
+      typeof asset?.name === 'string' &&
+      asset.name.toLowerCase().endsWith('.dmg') &&
+      typeof asset?.browser_download_url === 'string'
+  );
+  if (!dmgCandidates.length) {
+    throw new Error('Latest release does not contain a DMG asset.');
+  }
+
+  const preferred =
+    dmgCandidates.find((asset) => asset.name.toLowerCase().includes(`-${arch}`)) || dmgCandidates[0];
+
+  const downloadsDir = app.getPath('downloads');
+  const filePath = resolveUniqueFilePath(downloadsDir, String(preferred.name || 'DBCompare.dmg'));
+  await downloadFileWithRedirect(String(preferred.browser_download_url), filePath);
+  return filePath;
+}
+
 function resolveUniqueFilePath(directory, baseName) {
   const parsed = path.parse(baseName);
   let candidate = path.join(directory, baseName);
@@ -742,6 +774,127 @@ function createWindow() {
   });
 }
 
+async function resolveMacFallbackUpdateStatus() {
+  const currentVersion = normalizeVersion(app.getVersion?.() ?? '');
+  const checkedAt = new Date().toISOString();
+  setUpdateState({
+    supported: false,
+    checking: true,
+    available: false,
+    downloading: false,
+    downloaded: false,
+    installing: false,
+    lastChecked: checkedAt,
+    error: '',
+    message: 'Checking latest version...'
+  });
+
+  try {
+    const config = readAppUpdateConfig();
+    if (!config?.owner || !config?.repo) {
+      throw new Error('Unable to resolve GitHub owner/repo for update check.');
+    }
+
+    const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
+    const latestVersionRaw = String(release?.json?.tag_name || release?.json?.name || '').trim();
+    const latestVersion = normalizeVersion(latestVersionRaw);
+
+    if (latestVersion && currentVersion && latestVersion === currentVersion) {
+      setUpdateState({
+        supported: false,
+        checking: false,
+        available: false,
+        downloading: false,
+        downloaded: false,
+        installing: false,
+        lastChecked: checkedAt,
+        version: latestVersion,
+        message: 'You are on the latest version.',
+        error: ''
+      });
+      return;
+    }
+
+    if (latestVersion) {
+      setUpdateState({
+        supported: false,
+        checking: false,
+        available: true,
+        downloading: true,
+        downloaded: false,
+        installing: false,
+        lastChecked: checkedAt,
+        version: latestVersion,
+        message: `Update ${latestVersion} is available. Downloading to Downloads...`,
+        error: ''
+      });
+
+      try {
+        const filePath = await downloadLatestDmgFromGithub();
+        setUpdateState({
+          supported: false,
+          checking: false,
+          available: true,
+          downloading: false,
+          downloaded: true,
+          installing: false,
+          lastChecked: checkedAt,
+          version: latestVersion,
+          message: `Update downloaded to Downloads: ${filePath}`,
+          error: ''
+        });
+      } catch (downloadError) {
+        const message =
+          downloadError instanceof Error ? downloadError.message : String(downloadError ?? 'Download failed.');
+        setUpdateState({
+          supported: false,
+          checking: false,
+          available: true,
+          downloading: false,
+          downloaded: false,
+          installing: false,
+          lastChecked: checkedAt,
+          version: latestVersion,
+          message: `Update ${latestVersion} is available.`,
+          error: message
+        });
+      }
+      return;
+    }
+  } catch {
+    // Fallback to a neutral status below.
+  }
+
+  setUpdateState({
+    supported: false,
+    checking: false,
+    available: false,
+    downloading: false,
+    downloaded: false,
+    installing: false,
+    lastChecked: checkedAt,
+    version: currentVersion,
+    message: 'You are on the latest version.',
+    error: ''
+  });
+}
+
+function startMacFallbackPolling() {
+  if (updateCheckTimer) {
+    return;
+  }
+  updateCheckTimer = setInterval(() => {
+    void resolveMacFallbackUpdateStatus().catch((error) => {
+      const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
+      setUpdateState({
+        checking: false,
+        error: message,
+        message: `Update error: ${message}`
+      });
+    });
+  }, UPDATE_CHECK_INTERVAL_MS);
+}
+
 function setupAutoUpdater() {
   if (!autoUpdater) {
     setUpdateState({ supported: false, message: 'Auto-update module is not available in this build.' });
@@ -753,6 +906,12 @@ function setupAutoUpdater() {
   }
   if (!readAppUpdateConfig()) {
     setUpdateState({ supported: false, message: 'Auto-update is not configured in this build.' });
+    return;
+  }
+
+  if (process.platform === 'darwin') {
+    void resolveMacFallbackUpdateStatus();
+    startMacFallbackPolling();
     return;
   }
 

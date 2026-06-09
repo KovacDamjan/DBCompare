@@ -831,13 +831,10 @@ export class App implements OnInit, OnDestroy {
       return false;
     }
     const state = this.updateStatus();
-    if (!state || state.supported || !state.available) {
+    if (!state || !state.available || state.downloaded || state.downloading) {
       return false;
     }
-    const issueText = `${state.error || ''} ${state.message || ''}`;
-    return /code signature|did not pass validation|developer id signed app|requires a valid signing identity/i.test(
-      issueText
-    );
+    return true;
   }
 
   protected updateBadgeClass(): string {
