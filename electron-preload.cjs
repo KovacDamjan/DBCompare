@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('dbCompareApi', {
   executeSql: (connection, sql) => ipcRenderer.invoke('connection:execute-sql', { connection, sql }),
   saveTextFile: (options) => ipcRenderer.invoke('file:save-text', options),
   getUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
+  downloadLatestDmg: () => ipcRenderer.invoke('update:download-latest-dmg'),
   checkForUpdates: () => ipcRenderer.invoke('update:check-for-updates'),
   downloadUpdate: () => ipcRenderer.invoke('update:download-update'),
   installUpdate: () => ipcRenderer.invoke('update:install-update'),

@@ -3,6 +3,8 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const crypto = require('node:crypto');
+const https = require('node:https');
+const { spawnSync } = require('node:child_process');
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));
@@ -607,6 +609,234 @@ function setUpdateState(nextState) {
   broadcastUpdateState();
 }
 
+function updateCheckTimestamp() {
+  setUpdateState({ lastChecked: new Date().toISOString() });
+}
+
+function githubApiRequestJson(pathname) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        protocol: 'https:',
+        hostname: 'api.github.com',
+        path: pathname,
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${String(process.env.GH_TOKEN || '').trim()}`,
+          'User-Agent': 'DBCompare-update-check',
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28'
+        }
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          let json;
+          try {
+            json = JSON.parse(raw);
+          } catch {
+            json = { raw };
+          }
+          resolve({ status: Number(res.statusCode || 0), json });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function downloadFileWithRedirect(url, destinationPath, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 5) {
+      reject(new Error('Too many redirects while downloading file.'));
+      return;
+    }
+
+    const request = https.get(url, (response) => {
+      const statusCode = Number(response.statusCode || 0);
+      const location = response.headers.location;
+
+      if (statusCode >= 300 && statusCode < 400 && location) {
+        response.resume();
+        const nextUrl = new URL(location, url).toString();
+        resolve(downloadFileWithRedirect(nextUrl, destinationPath, redirectCount + 1));
+        return;
+      }
+
+      if (statusCode < 200 || statusCode >= 300) {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          reject(new Error(`Download failed with HTTP ${statusCode}. ${body}`.trim()));
+        });
+        return;
+      }
+
+      const fileStream = fsSync.createWriteStream(destinationPath);
+      response.pipe(fileStream);
+      fileStream.on('finish', () => {
+        fileStream.close(() => resolve(destinationPath));
+      });
+      fileStream.on('error', (error) => {
+        response.destroy();
+        reject(error);
+      });
+    });
+
+    request.on('error', reject);
+  });
+}
+
+function resolveUniqueFilePath(directory, baseName) {
+  const parsed = path.parse(baseName);
+  let candidate = path.join(directory, baseName);
+  let index = 1;
+  while (fsSync.existsSync(candidate)) {
+    candidate = path.join(directory, `${parsed.name} (${index})${parsed.ext}`);
+    index += 1;
+  }
+  return candidate;
+}
+
+function getMacCodeSignStatus() {
+  if (process.platform !== 'darwin') {
+    return { ok: true, reason: '' };
+  }
+
+  const inspect = spawnSync('codesign', ['-dv', '--verbose=4', process.execPath], {
+    encoding: 'utf8'
+  });
+  const output = `${inspect.stdout || ''}\n${inspect.stderr || ''}`;
+
+  if ((inspect.status ?? 1) !== 0) {
+    return { ok: false, reason: 'Unable to verify app code signature.' };
+  }
+
+  if (/signature=adhoc/i.test(output)) {
+    return {
+      ok: false,
+      reason: 'Auto-update on macOS requires a Developer ID signed app (ad-hoc signature detected).'
+    };
+  }
+
+  if (!/Authority=/i.test(output)) {
+    return {
+      ok: false,
+      reason: 'Auto-update on macOS requires a valid signing identity.'
+    };
+  }
+
+  return { ok: true, reason: '' };
+}
+
+async function resolveUnsignedMacUpdateStatus(reason) {
+  setUpdateState({
+    supported: false,
+    checking: true,
+    available: false,
+    downloading: false,
+    downloaded: false,
+    installing: false,
+    error: '',
+    message: 'Checking latest version...'
+  });
+
+  try {
+    const config = readAppUpdateConfig();
+    if (!config?.owner || !config?.repo) {
+      throw new Error('Unable to resolve GitHub owner/repo for update check.');
+    }
+
+    const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
+    const latestVersionRaw = String(release?.json?.tag_name || release?.json?.name || '').trim();
+    const latestVersion = normalizeVersion(latestVersionRaw);
+    const currentVersion = normalizeVersion(app.getVersion?.() ?? '');
+
+    if (latestVersion && currentVersion && latestVersion === currentVersion) {
+      setUpdateState({
+        supported: false,
+        checking: false,
+        available: false,
+        downloading: false,
+        downloaded: false,
+        installing: false,
+        version: latestVersion,
+        message: 'Updated',
+        error: ''
+      });
+      return;
+    }
+
+    if (latestVersion) {
+      setUpdateState({
+        supported: false,
+        checking: false,
+        available: true,
+        downloading: false,
+        downloaded: false,
+        installing: false,
+        version: latestVersion,
+        message: `Update ${latestVersion} is available. ${reason}`,
+        error: ''
+      });
+      return;
+    }
+  } catch {
+    // Fallback to reason below.
+  }
+
+  setUpdateState({
+    supported: false,
+    checking: false,
+    available: false,
+    downloading: false,
+    downloaded: false,
+    installing: false,
+    message: reason,
+    error: ''
+  });
+}
+
+async function downloadLatestDmgFromGithub() {
+  if (process.platform !== 'darwin') {
+    throw new Error('Manual DMG download is only available on macOS.');
+  }
+
+  const config = readAppUpdateConfig();
+  if (!config?.owner || !config?.repo) {
+    throw new Error('Unable to resolve GitHub owner/repo for updates.');
+  }
+
+  const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
+  const assets = Array.isArray(release?.json?.assets) ? release.json.assets : [];
+  if (!assets.length) {
+    throw new Error('No assets found on the latest release.');
+  }
+
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const dmgCandidates = assets.filter(
+    (asset) =>
+      typeof asset?.name === 'string' &&
+      asset.name.toLowerCase().endsWith('.dmg') &&
+      typeof asset?.browser_download_url === 'string'
+  );
+  if (!dmgCandidates.length) {
+    throw new Error('Latest release does not contain a DMG asset.');
+  }
+
+  const preferred =
+    dmgCandidates.find((asset) => asset.name.toLowerCase().includes(`-${arch}`)) || dmgCandidates[0];
+
+  const downloadsDir = app.getPath('downloads');
+  const filePath = resolveUniqueFilePath(downloadsDir, String(preferred.name || 'DBCompare.dmg'));
+  await downloadFileWithRedirect(String(preferred.browser_download_url), filePath);
+  return filePath;
+}
+
 function createWindow() {
   const iconPath = app.isPackaged
     ? path.join(process.resourcesPath, 'icons', process.platform === 'darwin' ? 'icon.icns' : 'icon.png')
@@ -662,17 +892,24 @@ function setupAutoUpdater() {
     return;
   }
 
+  const macSignStatus = getMacCodeSignStatus();
+  if (!macSignStatus.ok) {
+    void resolveUnsignedMacUpdateStatus(macSignStatus.reason);
+    return;
+  }
+
   setUpdateState({ supported: true, message: 'Ready to check for updates.' });
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
   autoUpdater.on('checking-for-update', () => {
+    updateCheckTimestamp();
     setUpdateState({ checking: true, error: '', message: 'Checking for updates...' });
-    setUpdateState({ lastChecked: new Date().toISOString() });
   });
 
   autoUpdater.on('update-available', (info) => {
     setUpdateState({
+      lastChecked: new Date().toISOString(),
       checking: false,
       available: true,
       downloaded: false,
@@ -686,6 +923,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('update-not-available', () => {
     setUpdateState({
+      lastChecked: new Date().toISOString(),
       checking: false,
       available: false,
       downloading: false,
@@ -699,6 +937,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('download-progress', (progressObj) => {
     setUpdateState({
+      lastChecked: new Date().toISOString(),
       downloading: true,
       progress: Math.round(Number(progressObj?.percent ?? 0)),
       message: `Downloading update... ${Math.round(Number(progressObj?.percent ?? 0))}%`,
@@ -708,6 +947,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('update-downloaded', (info) => {
     setUpdateState({
+      lastChecked: new Date().toISOString(),
       downloading: false,
       downloaded: true,
       available: true,
@@ -740,6 +980,7 @@ function setupAutoUpdater() {
     });
   });
 
+  updateCheckTimestamp();
   void autoUpdater.checkForUpdates().catch((error) => {
     const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
     if (/app-update\.yml|enoent/i.test(message)) {
@@ -760,6 +1001,7 @@ function setupAutoUpdater() {
 
   if (!updateCheckTimer) {
     updateCheckTimer = setInterval(() => {
+      updateCheckTimestamp();
       void autoUpdater.checkForUpdates().catch((error) => {
         const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
         if (/app-update\.yml|enoent/i.test(message)) {
@@ -846,6 +1088,32 @@ ipcMain.handle('update:get-status', async () => {
   return { ...updateState };
 });
 
+ipcMain.handle('update:download-latest-dmg', async () => {
+  try {
+    setUpdateState({
+      checking: false,
+      downloading: true,
+      message: 'Downloading latest DMG...',
+      error: ''
+    });
+    const filePath = await downloadLatestDmgFromGithub();
+    setUpdateState({
+      downloading: false,
+      message: `Latest DMG downloaded: ${filePath}`,
+      error: ''
+    });
+    return { ok: true, message: `Downloaded DMG to: ${filePath}`, status: { ...updateState } };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to download latest DMG.';
+    setUpdateState({
+      downloading: false,
+      error: message,
+      message: `Update error: ${message}`
+    });
+    return { ok: false, message, status: { ...updateState } };
+  }
+});
+
 ipcMain.handle('update:check-for-updates', async () => {
   if (!autoUpdater) {
     setUpdateState({ supported: false, message: 'Auto-update module is not available in this build.' });
@@ -890,7 +1158,5 @@ app.on('window-all-closed', () => {
     clearInterval(updateCheckTimer);
     updateCheckTimer = null;
   }
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  app.quit();
 });

@@ -35,6 +35,7 @@ declare global {
       checkForUpdates: () => Promise<UpdateState>;
       downloadUpdate: () => Promise<UpdateState>;
       installUpdate: () => Promise<UpdateState>;
+      downloadLatestDmg: () => Promise<{ ok: boolean; message: string; status: UpdateState }>;
       onUpdateStatus: (callback: (state: UpdateState) => void) => () => void;
     };
   }

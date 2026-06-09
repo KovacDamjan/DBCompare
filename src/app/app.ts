@@ -808,6 +808,24 @@ export class App implements OnInit, OnDestroy {
     return lastChecked ? `${base} · Last checked ${lastChecked}` : base;
   }
 
+  protected isMacPlatform(): boolean {
+    return this.appInfo()?.platform === 'darwin';
+  }
+
+  protected showManualDmgDownloadButton(): boolean {
+    if (!this.appInfo() || !this.isMacPlatform()) {
+      return false;
+    }
+    const state = this.updateStatus();
+    if (!state || state.supported) {
+      return false;
+    }
+    const issueText = `${state.error || ''} ${state.message || ''}`;
+    return /code signature|did not pass validation|developer id signed app|requires a valid signing identity/i.test(
+      issueText
+    );
+  }
+
   protected updateBadgeClass(): string {
     const state = this.updateStatus();
     if (!state || !state.supported) {
@@ -944,6 +962,20 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     this.updateStatus.set(await api.installUpdate());
+  }
+
+  protected async downloadLatestDmg(): Promise<void> {
+    const api = this.requireApi();
+    if (!api) {
+      return;
+    }
+    const response = await api.downloadLatestDmg();
+    if (response?.status) {
+      this.updateStatus.set(response.status);
+    }
+    if (response?.message) {
+      this.compareNotice.set(response.message);
+    }
   }
 
   protected async deploySelectedToTarget(): Promise<void> {
