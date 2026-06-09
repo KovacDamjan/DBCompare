@@ -733,7 +733,7 @@ function getMacCodeSignStatus() {
   return { ok: true, reason: '' };
 }
 
-async function resolveUnsignedMacUpdateStatus(reason) {
+async function resolveUnsignedMacUpdateStatus() {
   setUpdateState({
     supported: false,
     checking: true,
@@ -780,7 +780,7 @@ async function resolveUnsignedMacUpdateStatus(reason) {
         downloaded: false,
         installing: false,
         version: latestVersion,
-        message: `Update ${latestVersion} is available. ${reason}`,
+        message: `Update ${latestVersion} is available.`,
         error: ''
       });
       return;
@@ -894,7 +894,8 @@ function setupAutoUpdater() {
 
   const macSignStatus = getMacCodeSignStatus();
   if (!macSignStatus.ok) {
-    void resolveUnsignedMacUpdateStatus(macSignStatus.reason);
+    void resolveUnsignedMacUpdateStatus();
+    startFallbackUpdatePolling();
     return;
   }
 
@@ -1021,6 +1022,22 @@ function setupAutoUpdater() {
       });
     }, UPDATE_CHECK_INTERVAL_MS);
   }
+}
+
+function startFallbackUpdatePolling() {
+  if (updateCheckTimer) {
+    return;
+  }
+  updateCheckTimer = setInterval(() => {
+    void resolveUnsignedMacUpdateStatus().catch((error) => {
+      const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
+      setUpdateState({
+        checking: false,
+        error: message,
+        message: `Update error: ${message}`
+      });
+    });
+  }, UPDATE_CHECK_INTERVAL_MS);
 }
 
 ipcMain.handle('app:get-info', async () => ({

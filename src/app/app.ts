@@ -816,6 +816,12 @@ export class App implements OnInit, OnDestroy {
     return lastChecked ? `${base} · Last checked ${lastChecked}` : base;
   }
 
+  protected updateLastCheckedLabel(): string {
+    const state = this.updateStatus();
+    const lastChecked = this.formatUpdateTimestamp(state?.lastChecked);
+    return lastChecked ? `Last checked ${lastChecked}` : '';
+  }
+
   protected isMacPlatform(): boolean {
     return this.appInfo()?.platform === 'darwin';
   }

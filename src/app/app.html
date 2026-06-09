@@ -97,6 +97,9 @@
       <section class="command-group command-update">
         <p class="command-title">Updates</p>
         <p class="command-note compare-note">{{ updateLabel() }}</p>
+        @if (updateLastCheckedLabel()) {
+          <p class="command-note compare-note subtle">{{ updateLastCheckedLabel() }}</p>
+        }
         @if (showManualDmgDownloadButton()) {
           <div class="command-actions">
             <button type="button" class="ghost compact" (click)="downloadLatestDmg()">
