@@ -17,6 +17,8 @@ declare global {
   interface Window {
     dbCompareApi?: {
       getAppInfo: () => Promise<{ name: string; version: string; platform: string }>;
+      loadState: () => Promise<unknown>;
+      saveState: (state: unknown) => Promise<{ ok: boolean }>;
       testConnection: (connection: ConnectionDraft) => Promise<{ ok: boolean; message: string }>;
       loadSnapshot: (side: 'source' | 'target', connection: ConnectionDraft) => Promise<DatabaseSnapshot>;
       executeSql: (

@@ -58,6 +58,8 @@ export type SnapshotIndex = {
   definition: string;
   unique: boolean;
   method: string;
+  constraintName?: string | null;
+  constraintKind?: 'PRIMARY KEY' | 'UNIQUE' | null;
 };
 
 export type SnapshotTrigger = {

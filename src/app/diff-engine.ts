@@ -2,6 +2,7 @@ import {
   DatabaseSnapshot,
   DbObjectKind,
   SnapshotConstraint,
+  SnapshotIndex,
   SnapshotIndexObject,
   SnapshotObject,
   SnapshotRoutine,
@@ -526,7 +527,9 @@ function buildIndexNode(sourceRef: ObjectRef | null, targetRef: ObjectRef | null
     selectedAction: defaultAction(sourceExists, targetExists, status),
     canEditManually: true,
     metadata: {
-      tableName: (object as SnapshotIndexObject).tableName
+      tableName: (object as SnapshotIndexObject).tableName,
+      constraintName: (object as SnapshotIndexObject & { constraintName?: string | null }).constraintName ?? null,
+      constraintKind: (object as SnapshotIndexObject & { constraintKind?: string | null }).constraintKind ?? null
     },
     children: []
   };
@@ -729,7 +732,15 @@ function appendNamedChildren<T extends { name: string; definition: string }>(
         tableSchema: parent.metadata?.['schema'] ?? parent.path.split('.')[0],
         tableName: parent.metadata?.['tableName'] ?? parent.path.split('.')[1] ?? parent.name,
         sourceObject: source,
-        targetObject: target
+        targetObject: target,
+        constraintName:
+          type === 'index'
+            ? String((source as SnapshotIndex | undefined)?.constraintName ?? (target as SnapshotIndex | undefined)?.constraintName ?? '').trim() || null
+            : null,
+        constraintKind:
+          type === 'index'
+            ? ((source as SnapshotIndex | undefined)?.constraintKind ?? (target as SnapshotIndex | undefined)?.constraintKind ?? null)
+            : null
       },
       children: []
     });
@@ -812,7 +823,9 @@ function buildRoutineNode(sourceRef: ObjectRef | null, targetRef: ObjectRef | nu
       kind: object.kind.toLowerCase(),
       schema: object.schema,
       sourceRoutine,
-      targetRoutine
+      targetRoutine,
+      sourceReturns: sourceRoutine && 'returns' in sourceRoutine ? sourceRoutine.returns ?? '' : '',
+      targetReturns: targetRoutine && 'returns' in targetRoutine ? targetRoutine.returns ?? '' : ''
     },
     children
   };

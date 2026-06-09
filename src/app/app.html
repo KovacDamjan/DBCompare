@@ -53,7 +53,7 @@
 
       <section class="command-group">
         <p class="command-title">Compare</p>
-        <div class="command-actions">
+        <div class="command-actions primary-actions">
           <button
             type="button"
             class="ribbon-toggle"
@@ -80,12 +80,14 @@
 
       <section class="command-group">
         <p class="command-title">Merge</p>
-        <div class="command-actions">
+        <div class="command-actions primary-actions">
           <button type="button" class="primary compact" (click)="generatePatchPreview()">Preview Selected</button>
-          <button type="button" class="ghost compact" (click)="generateBatchPatchPreview()">Preview All</button>
-          <button type="button" class="ghost compact" (click)="exportPatchPreview()">Export Selected</button>
-          <button type="button" class="ghost compact" (click)="exportBatchPatchPreview()">Export All</button>
           <button type="button" class="primary compact" (click)="applySelectedChanges()">Apply</button>
+          <button type="button" class="ghost compact" (click)="exportPatchPreview()">Export Selected</button>
+        </div>
+        <div class="command-actions secondary-actions">
+          <button type="button" class="ghost compact" (click)="generateBatchPatchPreview()">Preview All</button>
+          <button type="button" class="ghost compact" (click)="exportBatchPatchPreview()">Export All</button>
           <button type="button" class="ghost compact" (click)="setActionForSelectedNode('keep_source')">Keep Current</button>
           <button type="button" class="ghost compact" (click)="setActionForSelectedNode('keep_target')">Keep Reference</button>
           <button type="button" class="ghost compact" (click)="setActionForSelectedNode('manual_merge')">Manual</button>
@@ -242,7 +244,7 @@
                 @for (group of flatChildren(node); track trackById($index, group)) {
                   <button
                     type="button"
-                    class="type-row"
+                    class="type-row group-row"
                     [ngClass]="treeRowClass(group.status, group.selectedAction)"
                     [class.selected]="selectedNodeId() === group.id"
                     (click)="toggleNodeExpansion(group.id); selectNode(group.id)"
@@ -261,7 +263,7 @@
                       @for (child of flatChildren(group); track trackById($index, child)) {
                         <button
                           type="button"
-                          class="diff-row"
+                          class="diff-row object-row"
                           [ngClass]="treeRowClass(child.status, child.selectedAction)"
                           [class.selected]="selectedNodeId() === child.id"
                           (click)="child.children.length ? toggleNodeExpansion(child.id) : null; selectNode(child.id)"
@@ -270,7 +272,6 @@
                           <span class="status-rail" [ngClass]="statusClass(displayStatus(child.status))"></span>
                           <span class="row-title">{{ child.name }}</span>
                           <span class="row-kind">{{ child.type }}</span>
-                          <span class="row-summary">{{ summaryLine(child) }}</span>
                           <span class="badge" [ngClass]="statusClass(displayStatus(child.status))">
                             {{ STATUS_LABELS[displayStatus(child.status)] }}
                           </span>
@@ -310,6 +311,26 @@
           <button type="button" class="primary compact" (click)="applySelectedChanges()">Apply</button>
         </div>
       </div>
+
+      @if (selectedDependencyWarnings().length) {
+        <div class="dependency-warnings">
+          <div class="dependency-warnings-head">
+            <p class="dependency-title">Dependency notes</p>
+            <span class="badge subtle">{{ selectedDependencyWarnings().length }} item(s)</span>
+          </div>
+          <div class="dependency-list">
+            @for (warning of selectedDependencyWarnings(); track $index) {
+              <div class="dependency-item" [ngClass]="warningClass(warning.severity)">
+                <span class="dependency-dot"></span>
+                <div class="dependency-copy">
+                  <span class="dependency-path">{{ warning.path }}</span>
+                  <span class="dependency-message">{{ warning.message }}</span>
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+      }
 
       @if (selectedNode(); as node) {
         <div class="editor-meta">
@@ -384,6 +405,49 @@
           </pre>
         } @else {
           <pre class="patch-preview">Press Preview to inspect selected actions.</pre>
+        }
+      </div>
+
+      <div class="summary-card execution-log-card">
+        <div class="execution-log-head">
+          <div>
+            <p class="panel-kicker">Execution log</p>
+            <h3>What ran and what happened</h3>
+          </div>
+          <button type="button" class="ghost compact" (click)="clearExecutionLog()">Clear</button>
+        </div>
+
+        @if (executionLog().length) {
+          <div class="execution-log-list">
+            @for (entry of executionLog(); track entry.id) {
+              <article class="execution-log-entry" [ngClass]="'log-' + entry.level">
+                <div class="execution-log-meta">
+                  <span class="execution-log-time">{{ entry.timestamp | date: 'HH:mm:ss' }}</span>
+                  <span class="badge subtle">{{ entry.level }}</span>
+                  @if (entry.direction) {
+                    <span class="badge subtle">{{ entry.direction }}</span>
+                  }
+                  @if (entry.path) {
+                    <span class="execution-log-path">{{ entry.path }}</span>
+                  }
+                </div>
+                <div class="execution-log-body">
+                  <strong>{{ entry.title }}</strong>
+                  <span>{{ entry.message }}</span>
+                </div>
+                @if (entry.sql) {
+                  <details class="execution-log-sql">
+                    <summary>SQL</summary>
+                    <pre>{{ entry.sql }}</pre>
+                  </details>
+                }
+              </article>
+            }
+          </div>
+        } @else {
+          <p class="execution-log-empty">
+            No execution entries yet. Run an apply or deploy action to inspect results here.
+          </p>
         }
       </div>
     </main>

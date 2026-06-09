@@ -24,6 +24,26 @@ const updateState = {
 
 let mainWindow = null;
 
+function stateFilePath() {
+  return path.join(app.getPath('userData'), 'dbcompare-state.json');
+}
+
+async function readPersistedState() {
+  try {
+    const raw = await fs.readFile(stateFilePath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writePersistedState(state) {
+  const filePath = stateFilePath();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, JSON.stringify(state, null, 2), 'utf8');
+}
+
 function normalizePort(value) {
   const parsed = Number.parseInt(String(value ?? '').trim(), 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 5432;
@@ -168,7 +188,7 @@ function withPgClient(connectionRaw, callback) {
     host: connection.host,
     port: normalizePort(connection.port),
     user: connection.username,
-    password: connection.password,
+    password: String(connection.password ?? ''),
     database: connection.database,
     connectionTimeoutMillis: 5000
   });
@@ -251,12 +271,19 @@ async function loadSnapshot(connectionRaw, side = 'source') {
         c.relname AS index_name,
         i.indisunique AS is_unique,
         am.amname AS method,
-        pg_get_indexdef(c.oid) AS definition
+        pg_get_indexdef(c.oid) AS definition,
+        con.conname AS constraint_name,
+        CASE con.contype
+          WHEN 'p' THEN 'PRIMARY KEY'
+          WHEN 'u' THEN 'UNIQUE'
+          ELSE NULL
+        END AS constraint_kind
       FROM pg_class c
       JOIN pg_index i ON i.indexrelid = c.oid
       JOIN pg_class t ON t.oid = i.indrelid
       JOIN pg_namespace n ON n.oid = t.relnamespace
       JOIN pg_am am ON am.oid = c.relam
+      LEFT JOIN pg_constraint con ON con.conindid = c.oid AND con.contype IN ('p', 'u')
       WHERE c.relkind = 'i'
         AND n.nspname NOT IN ('pg_catalog', 'information_schema')
         AND n.nspname NOT LIKE 'pg_toast%'
@@ -292,7 +319,9 @@ async function loadSnapshot(connectionRaw, side = 'source') {
         name: String(row.index_name ?? '').trim(),
         definition: String(row.definition ?? '').trim(),
         unique: Boolean(row.is_unique),
-        method: String(row.method ?? '').trim()
+        method: String(row.method ?? '').trim(),
+        constraintName: String(row.constraint_name ?? '').trim() || null,
+        constraintKind: String(row.constraint_kind ?? '').trim() || null
       });
       indexesByTable.set(key, list);
     }
@@ -667,6 +696,16 @@ ipcMain.handle('connection:snapshot', async (_event, payload) => {
 
 ipcMain.handle('connection:execute-sql', async (_event, payload) => {
   return executeSql(payload?.connection ?? payload, payload?.sql ?? payload?.sqlText);
+});
+
+ipcMain.handle('dbcompare:load-state', async () => {
+  return readPersistedState();
+});
+
+ipcMain.handle('dbcompare:save-state', async (_event, payload) => {
+  const nextState = payload && typeof payload === 'object' ? payload : {};
+  await writePersistedState(nextState);
+  return { ok: true };
 });
 
 ipcMain.handle('file:save-text', async (_event, payload) => {

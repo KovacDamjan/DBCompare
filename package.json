@@ -1,6 +1,7 @@
 {
   "name": "dbcompare",
   "version": "0.1.0",
+  "author": "Damjan Kovac",
   "description": "Desktop database compare tool for PostgreSQL",
   "main": "electron-main.cjs",
   "scripts": {
@@ -66,6 +67,7 @@
     "appId": "com.dbcompare.app",
     "productName": "DBCompare",
     "icon": "build/icons/icon.png",
+    "afterPack": "scripts/electron-after-pack.cjs",
     "files": [
       "dist/DBCompare/browser/**/*",
       "build/icons/**/*",
@@ -92,7 +94,15 @@
         "dmg",
         "zip"
       ],
-      "icon": "build/icons/icon.icns"
+      "icon": "build/icons/icon.icns",
+      "identity": "-",
+      "signIgnore": [
+        "node_modules\\/ibm_db\\/installer\\/clidriver\\/.*",
+        "db2clidriver\\/.*",
+        "Contents\\/Resources\\/db2clidriver\\/.*",
+        "\\.cnv$",
+        "\\.ucs$"
+      ]
     },
     "win": {
       "target": "nsis",

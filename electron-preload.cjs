@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('dbCompareApi', {
   getAppInfo: () => ipcRenderer.invoke('app:get-info'),
+  loadState: () => ipcRenderer.invoke('dbcompare:load-state'),
+  saveState: (state) => ipcRenderer.invoke('dbcompare:save-state', state),
   testConnection: (connection) => ipcRenderer.invoke('connection:test', { connection }),
   loadSnapshot: (side, connection) => ipcRenderer.invoke('connection:snapshot', { side, connection }),
   executeSql: (connection, sql) => ipcRenderer.invoke('connection:execute-sql', { connection, sql }),

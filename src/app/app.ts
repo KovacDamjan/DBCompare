@@ -47,6 +47,19 @@ type UpdateState = {
   error: string;
 };
 
+type PersistedWorkspaceState = {
+  source?: ConnectionDraft;
+  target?: ConnectionDraft;
+  compareDirection?: 'source-to-target' | 'target-to-source';
+  selectedProfileId?: string;
+  profileNameDraft?: string;
+};
+
+type PersistedDbCompareState = {
+  workspace?: PersistedWorkspaceState;
+  profiles?: WorkspaceProfile[];
+};
+
 type DdlDiffStatus = 'equal' | 'changed' | 'source-only' | 'target-only';
 type DdlDiffRow = {
   leftLine: number | null;
@@ -64,6 +77,27 @@ type PatchPreviewLine = {
   text: string;
   html: string;
   kind: 'comment' | 'statement' | 'keyword' | 'blank';
+};
+
+type DependencyWarningSeverity = 'info' | 'warning' | 'error';
+
+type DependencyWarning = {
+  severity: DependencyWarningSeverity;
+  path: string;
+  message: string;
+};
+
+type ExecutionLogLevel = 'info' | 'success' | 'warning' | 'error';
+
+type ExecutionLogEntry = {
+  id: string;
+  timestamp: number;
+  level: ExecutionLogLevel;
+  title: string;
+  message: string;
+  sql?: string;
+  path?: string;
+  direction?: string;
 };
 
 function createConnectionState(draft: ConnectionDraft): ConnectionState {
@@ -143,7 +177,8 @@ export class App implements OnInit, OnDestroy {
   protected readonly expandedNodeIds = signal<string[]>([]);
   protected readonly patchPreview = signal<string>('');
   protected readonly patchPreviewScope = signal<PatchPreviewScope>('selected');
-  protected readonly explorerWidth = signal<number>(440);
+  protected readonly executionLog = signal<ExecutionLogEntry[]>([]);
+  protected readonly explorerWidth = signal<number>(540);
   protected readonly isResizingExplorer = signal<boolean>(false);
   protected readonly showEqualNodes = signal<boolean>(false);
   private updateStatusUnsubscribe: (() => void) | null = null;
@@ -173,6 +208,10 @@ export class App implements OnInit, OnDestroy {
     if (this.pendingActions() === 0) {
       return null;
     }
+    return this.selectedNodeRecord();
+  });
+
+  protected readonly selectedNodeRecord = computed(() => {
     const nodeId = this.selectedNodeId();
     if (!nodeId) {
       return null;
@@ -197,6 +236,9 @@ export class App implements OnInit, OnDestroy {
   protected readonly patchPreviewLines = computed(() => this.buildPatchPreviewLines(this.patchPreview()));
   protected readonly patchPreviewScopeLabel = computed(() =>
     this.patchPreviewScope() === 'selected' ? 'Selected object' : 'All selected'
+  );
+  protected readonly selectedDependencyWarnings = computed(() =>
+    this.buildDependencyWarningsForNodes(this.currentSelectionNodes(this.selectedNodeRecord()))
   );
 
   protected readonly directionLabel = computed(() =>
@@ -223,7 +265,7 @@ export class App implements OnInit, OnDestroy {
   protected readonly STATUS_LABELS = STATUS_LABELS;
 
   async ngOnInit(): Promise<void> {
-    this.loadWorkspaceState();
+    await this.loadWorkspaceState();
     const api = this.api();
     if (!api) {
       this.appMode.set('demo');
@@ -500,7 +542,8 @@ export class App implements OnInit, OnDestroy {
 
   protected updateConnection(side: UiSide, key: keyof ConnectionDraft, value: string): void {
     const current = this.sideState(side);
-    const next = { ...current, [key]: value } as ConnectionState;
+    const nextValue = key === 'password' ? String(value ?? '') : value;
+    const next = { ...current, [key]: nextValue } as ConnectionState;
     this.setSideState(side, next);
     this.persistWorkspaceState();
   }
@@ -602,8 +645,37 @@ export class App implements OnInit, OnDestroy {
     return `tree-${this.displayStatus(status)}`;
   }
 
+  protected nodeIcon(node: DiffNode): string {
+    switch (this.nodeIconKey(node)) {
+      case 'schema':
+        return 'SC';
+      case 'table':
+        return 'TB';
+      case 'view':
+        return 'VW';
+      case 'function':
+        return 'FN';
+      case 'procedure':
+        return 'PR';
+      case 'sequence':
+        return 'SQ';
+      case 'index':
+        return 'IX';
+      case 'trigger':
+        return 'TR';
+      case 'column':
+        return 'CL';
+      default:
+        return 'DB';
+    }
+  }
+
   protected patchPreviewHtml(): PatchPreviewLine[] {
     return this.patchPreviewLines();
+  }
+
+  protected warningClass(severity: DependencyWarningSeverity): string {
+    return `warning-${severity}`;
   }
 
   protected toggleEqualNodesVisibility(): void {
@@ -670,6 +742,21 @@ export class App implements OnInit, OnDestroy {
   protected refreshDemoDiffs(): void {
     this.loadDemoData();
     this.patchPreview.set('');
+  }
+
+  protected clearExecutionLog(): void {
+    this.executionLog.set([]);
+  }
+
+  private appendExecutionLog(entry: Omit<ExecutionLogEntry, 'id' | 'timestamp'>): void {
+    const nextEntry: ExecutionLogEntry = {
+      id: crypto.randomUUID(),
+      timestamp: Date.now(),
+      ...entry
+    };
+    const current = this.executionLog();
+    const next = [...current, nextEntry].slice(-80);
+    this.executionLog.set(next);
   }
 
   protected selectProfileDraftName(name: string): void {
@@ -799,17 +886,35 @@ export class App implements OnInit, OnDestroy {
 
       const summaries: string[] = [];
       if (targetStatements.length > 0) {
+        const targetSql = targetStatements.map((statement) => this.ensureSqlTerminated(statement)).join('\n\n');
         const result = await api.executeSql(
           this.target(),
-          targetStatements.map((statement) => this.ensureSqlTerminated(statement)).join('\n\n')
+          targetSql
         );
+        this.appendExecutionLog({
+          level: 'success',
+          title: 'Apply batch',
+          message: `Reference: ${result.message}`,
+          sql: targetSql,
+          path: 'Reference',
+          direction: 'Current state -> Reference'
+        });
         summaries.push(`Reference: ${result.message}`);
       }
       if (sourceStatements.length > 0) {
+        const sourceSql = sourceStatements.map((statement) => this.ensureSqlTerminated(statement)).join('\n\n');
         const result = await api.executeSql(
           this.source(),
-          sourceStatements.map((statement) => this.ensureSqlTerminated(statement)).join('\n\n')
+          sourceSql
         );
+        this.appendExecutionLog({
+          level: 'success',
+          title: 'Apply batch',
+          message: `Current state: ${result.message}`,
+          sql: sourceSql,
+          path: 'Current state',
+          direction: 'Reference -> Current state'
+        });
         summaries.push(`Current state: ${result.message}`);
       }
       if (skipped.length > 0) {
@@ -819,6 +924,13 @@ export class App implements OnInit, OnDestroy {
       this.patchPreview.set(summaries.join(' | ') || 'No executable changes selected.');
       await this.loadAfterApply();
     } catch (error) {
+      this.appendExecutionLog({
+        level: 'error',
+        title: 'Apply batch',
+        message: this.errorMessage(error),
+        path: 'Batch',
+        direction: this.directionLabel()
+      });
       this.patchPreview.set(`Apply failed: ${this.formatDeploymentError(error)}`);
     }
   }
@@ -867,13 +979,32 @@ export class App implements OnInit, OnDestroy {
       }
 
       try {
+        const directionLabel =
+          action === 'apply_source_to_target' ? 'Current state -> Reference' : 'Reference -> Current state';
+        const sqlText = this.ensureSqlTerminated(statement);
         const result = await api.executeSql(
           action === 'apply_source_to_target' ? this.target() : this.source(),
-          this.ensureSqlTerminated(statement)
+          sqlText
         );
         successes.push(node.path);
+        this.appendExecutionLog({
+          level: 'success',
+          title: 'Deploy item',
+          message: `${node.path}: ${result.message}`,
+          sql: sqlText,
+          path: node.path,
+          direction: directionLabel
+        });
         this.patchPreview.set(`${heading}: ${node.path} -> ${result.message}`);
       } catch (error) {
+        this.appendExecutionLog({
+          level: 'error',
+          title: 'Deploy item',
+          message: this.formatDeploymentError(error, node, action),
+          sql: this.ensureSqlTerminated(statement),
+          path: node.path,
+          direction: heading
+        });
         failed.push(this.formatDeploymentError(error, node, action));
       }
     }
@@ -904,8 +1035,8 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    const minWidth = 280;
-    const maxWidth = Math.max(window.innerWidth - 520, minWidth);
+    const minWidth = 340;
+    const maxWidth = Math.max(window.innerWidth - 420, minWidth);
     const nextWidth = Math.min(Math.max(event.clientX, minWidth), maxWidth);
     this.explorerWidth.set(nextWidth);
   }
@@ -974,83 +1105,80 @@ export class App implements OnInit, OnDestroy {
     return window.dbCompareApi ?? null;
   }
 
-  private loadWorkspaceState(): void {
-    try {
-      const raw = localStorage.getItem('dbcompare.workspace');
-      if (!raw) {
-        return;
-      }
-      const parsed = JSON.parse(raw) as Partial<{
-        source: ConnectionDraft;
-        target: ConnectionDraft;
-        compareDirection: 'source-to-target' | 'target-to-source';
-      }>;
-      if (parsed.source) {
-        this.source.set({ ...createConnectionState(parsed.source) });
-      }
-      if (parsed.target) {
-        this.target.set({ ...createConnectionState(parsed.target) });
-      }
-      if (parsed.compareDirection === 'source-to-target' || parsed.compareDirection === 'target-to-source') {
-        this.compareDirection.set(parsed.compareDirection);
-      }
-    } catch {
-      // Ignore corrupt local state and continue with defaults.
+  private async loadWorkspaceState(): Promise<void> {
+    const api = this.requireApi();
+    if (!api) {
+      return;
     }
 
     try {
-      const rawProfiles = localStorage.getItem('dbcompare.profiles');
-      if (!rawProfiles) {
-        return;
+      const persisted = (await api.loadState()) as PersistedDbCompareState | null;
+      const workspace = persisted?.workspace ?? {};
+      const profiles = Array.isArray(persisted?.profiles) ? persisted?.profiles : [];
+
+      if (workspace.source) {
+        this.source.set({ ...createConnectionState(workspace.source) });
       }
-      const parsed = JSON.parse(rawProfiles) as WorkspaceProfile[];
-      const profiles = Array.isArray(parsed)
-        ? parsed
-            .filter((item) => item && typeof item === 'object' && item.id && item.name)
-            .map((item) => ({
-              id: String(item.id),
-              name: String(item.name),
-              source: createConnectionState(item.source ?? DEFAULT_SOURCE),
-              target: createConnectionState(item.target ?? DEFAULT_TARGET),
-              compareDirection: (
-                item.compareDirection === 'target-to-source'
-                  ? 'target-to-source'
-                  : 'source-to-target'
-              ) as 'source-to-target' | 'target-to-source',
-              savedAt: Number(item.savedAt ?? Date.now())
-            }))
-        : [];
-      this.workspaceProfiles.set(profiles);
-      this.selectedProfileId.set(profiles[0]?.id ?? '');
-      if (profiles.length > 0 && !this.profileNameDraft().trim()) {
-        this.profileNameDraft.set(profiles[0].name);
+      if (workspace.target) {
+        this.target.set({ ...createConnectionState(workspace.target) });
       }
+      if (
+        workspace.compareDirection === 'source-to-target' ||
+        workspace.compareDirection === 'target-to-source'
+      ) {
+        this.compareDirection.set(workspace.compareDirection);
+      }
+      if (workspace.selectedProfileId) {
+        this.selectedProfileId.set(String(workspace.selectedProfileId));
+      }
+      if (typeof workspace.profileNameDraft === 'string') {
+        this.profileNameDraft.set(workspace.profileNameDraft);
+      }
+
+      const normalizedProfiles = profiles
+        .filter((item) => item && typeof item === 'object' && item.id && item.name)
+        .map((item) => ({
+          id: String(item.id),
+          name: String(item.name),
+          source: createConnectionState(item.source ?? DEFAULT_SOURCE),
+          target: createConnectionState(item.target ?? DEFAULT_TARGET),
+          compareDirection: (
+            item.compareDirection === 'target-to-source'
+              ? 'target-to-source'
+              : 'source-to-target'
+          ) as 'source-to-target' | 'target-to-source',
+          savedAt: Number(item.savedAt ?? Date.now())
+        }));
+      this.workspaceProfiles.set(normalizedProfiles);
+      if (normalizedProfiles.length > 0 && !this.selectedProfileId()) {
+        this.selectedProfileId.set(normalizedProfiles[0].id);
+      }
+      if (normalizedProfiles.length > 0 && !this.profileNameDraft().trim()) {
+        this.profileNameDraft.set(normalizedProfiles[0].name);
+      }
+      return;
     } catch {
-      // Ignore corrupt profile storage and continue.
+      // If bridge persistence is unavailable, keep defaults.
     }
   }
 
   private persistWorkspaceState(): void {
-    try {
-      localStorage.setItem(
-        'dbcompare.workspace',
-        JSON.stringify({
-          source: this.pickDraft(this.source()),
-          target: this.pickDraft(this.target()),
-          compareDirection: this.compareDirection()
-        })
-      );
-    } catch {
-      // Persistence is optional.
-    }
+    const payload: PersistedDbCompareState = {
+      workspace: {
+        source: this.pickDraft(this.source()),
+        target: this.pickDraft(this.target()),
+        compareDirection: this.compareDirection(),
+        selectedProfileId: this.selectedProfileId(),
+        profileNameDraft: this.profileNameDraft()
+      },
+      profiles: this.workspaceProfiles()
+    };
+
+    void this.saveWorkspaceStateToBridge(payload);
   }
 
   private persistWorkspaceProfiles(): void {
-    try {
-      localStorage.setItem('dbcompare.profiles', JSON.stringify(this.workspaceProfiles()));
-    } catch {
-      // Persistence is optional.
-    }
+    this.persistWorkspaceState();
   }
 
   private normalizeImportedProfiles(parsed: unknown): WorkspaceProfile[] {
@@ -1106,6 +1234,19 @@ export class App implements OnInit, OnDestroy {
 
   private requireApi(): NonNullable<typeof window.dbCompareApi> | null {
     return window.dbCompareApi ?? null;
+  }
+
+  private async saveWorkspaceStateToBridge(payload: PersistedDbCompareState): Promise<void> {
+    const api = this.requireApi();
+    if (!api) {
+      return;
+    }
+
+    try {
+      await api.saveState(payload);
+    } catch {
+      // Bridge persistence is optional.
+    }
   }
 
   private setSideState(side: UiSide, state: ConnectionState): void {
@@ -1213,7 +1354,7 @@ export class App implements OnInit, OnDestroy {
       }
     ]);
     this.selectedNodeId.set('table|public|customer');
-    this.expandedNodeIds.set(['schema|public', 'schema|public|group:table']);
+    this.expandedNodeIds.set(this.collectDefaultExpandedNodeIds(this.diffTree()));
   }
 
   private rebuildDiffTree(): void {
@@ -1232,6 +1373,7 @@ export class App implements OnInit, OnDestroy {
     }));
 
     this.diffTree.set(nextTree);
+    this.expandedNodeIds.set(this.collectDefaultExpandedNodeIds(nextTree));
     this.syncSelectionWithVisibility();
     const selectedId = this.selectedNodeId();
     if (selectedId) {
@@ -1332,6 +1474,22 @@ export class App implements OnInit, OnDestroy {
     this.expandedNodeIds.set([...next]);
   }
 
+  private collectDefaultExpandedNodeIds(nodes: DiffNode[]): string[] {
+    return extractFlattenedNodes(nodes)
+      .filter((node) => node.children.length > 0)
+      .map((node) => node.id);
+  }
+
+  private nodeIconKey(node: DiffNode): string {
+    if (node.type === 'schema') {
+      return 'schema';
+    }
+    if (node.type === 'group') {
+      return String(node.metadata?.['groupKey'] ?? 'group');
+    }
+    return node.type;
+  }
+
   private async loadAfterApply(): Promise<void> {
     if (this.appMode() !== 'live') {
       return;
@@ -1355,6 +1513,9 @@ export class App implements OnInit, OnDestroy {
       case 'constraint':
         return this.buildConstraintStatement(node, isSourceToTarget);
       case 'index':
+        if (this.isImplicitConstraintIndex(node)) {
+          return '';
+        }
         return this.buildRecreateStatement(node, isSourceToTarget, 'index');
       case 'trigger':
         return this.buildTriggerStatement(node, isSourceToTarget);
@@ -1668,6 +1829,192 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
+  private currentSelectionNodes(selected: DiffNode | null = this.selectedNodeRecord()): DiffNode[] {
+    if (!selected) {
+      return [];
+    }
+    return this.orderPatchNodes(extractFlattenedNodes([selected]));
+  }
+
+  private currentPatchScopeNodes(): DiffNode[] {
+    if (this.patchPreviewScope() === 'selected') {
+      return this.currentSelectionNodes();
+    }
+    return this.orderPatchNodes(extractFlattenedNodes(this.diffTree()));
+  }
+
+  private buildDependencyWarningsForNodes(nodes: DiffNode[]): DependencyWarning[] {
+    if (!nodes.length) {
+      return [];
+    }
+
+    const lookup = new Map(nodes.map((node) => [node.id, node]));
+    const warnings: DependencyWarning[] = [];
+    const seen = new Set<string>();
+    const push = (warning: DependencyWarning): void => {
+      const key = `${warning.severity}|${warning.path}|${warning.message}`;
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      warnings.push(warning);
+    };
+
+    for (const tableNode of nodes.filter((node) => node.type === 'table')) {
+      const foreignKeyChildren = this.collectConstraintChildren(tableNode, lookup).filter((node) =>
+        this.isForeignKeyConstraintNode(node)
+      );
+      if (foreignKeyChildren.length) {
+        const executableChildren = foreignKeyChildren.filter((node) => this.exportActionForNode(node));
+        if (executableChildren.length) {
+          push({
+            severity: 'info',
+            path: tableNode.path,
+            message: `${foreignKeyChildren.length} foreign key constraint(s) will be deferred until after the table body.`
+          });
+        }
+      }
+    }
+
+    for (const node of nodes) {
+      const action = this.exportActionForNode(node);
+      if (!action || node.type !== 'constraint' || !this.isForeignKeyConstraintNode(node)) {
+        continue;
+      }
+
+      const warning = this.buildForeignKeyWarningForConstraintNode(node, lookup);
+      if (warning) {
+        push(warning);
+      }
+    }
+
+    for (const node of nodes) {
+      if (node.type !== 'index' || !this.isImplicitConstraintIndex(node)) {
+        continue;
+      }
+      push({
+        severity: 'info',
+        path: node.path,
+        message: 'This index is backed by a UNIQUE or PRIMARY KEY constraint and is skipped as a separate deployment step.'
+      });
+    }
+
+    return warnings;
+  }
+
+  private buildForeignKeyWarningForConstraintNode(
+    node: DiffNode,
+    lookup: Map<string, DiffNode>
+  ): DependencyWarning | null {
+    const tableNode = this.findAncestorNode(node, lookup, 'table');
+    if (!tableNode) {
+      return {
+        severity: 'warning',
+        path: node.path,
+        message: 'Foreign key dependency context is incomplete; table ancestry could not be resolved.'
+      };
+    }
+
+    const sourceToTarget = this.compareDirection() === 'source-to-target';
+    const desiredConstraint = sourceToTarget
+      ? (node.metadata?.['sourceObject'] as Record<string, unknown> | null)
+      : (node.metadata?.['targetObject'] as Record<string, unknown> | null);
+    const sourceTable = (tableNode.metadata?.['sourceTable'] as SnapshotTable | null) ?? null;
+    const targetTable = (tableNode.metadata?.['targetTable'] as SnapshotTable | null) ?? null;
+    const referencingTable = sourceToTarget ? sourceTable : targetTable;
+    const destinationSnapshot = sourceToTarget ? this.targetSnapshot() : this.sourceSnapshot();
+    const destinationTables = this.indexSnapshotTables(destinationSnapshot);
+
+    if (!referencingTable || !desiredConstraint) {
+      return {
+        severity: 'warning',
+        path: node.path,
+        message: 'Foreign key dependency context is incomplete; validation was skipped.'
+      };
+    }
+
+    const definition = String(desiredConstraint['definition'] ?? '').trim();
+    if (!definition) {
+      return {
+        severity: 'warning',
+        path: node.path,
+        message: 'Foreign key definition is empty and cannot be validated.'
+      };
+    }
+
+    const constraintName = String(desiredConstraint['name'] ?? node.name).trim();
+    const parsed = this.parseForeignKeyConstraintLine(`CONSTRAINT "${constraintName}" ${definition}`);
+    if (!parsed) {
+      return {
+        severity: 'warning',
+        path: node.path,
+        message: `Foreign key ${constraintName || node.name} could not be parsed for validation; it will be deferred.`
+      };
+    }
+
+    const validation = this.validateForeignKeyCompatibility(referencingTable, destinationTables, parsed);
+    if (!validation.ok) {
+      return {
+        severity: 'error',
+        path: node.path,
+        message: `Foreign key ${parsed.name} cannot be applied yet: ${validation.reason}`
+      };
+    }
+
+    return {
+      severity: 'info',
+      path: node.path,
+      message: `Foreign key ${parsed.name} is valid and will be applied after the table body.`
+    };
+  }
+
+  private collectConstraintChildren(parent: DiffNode, lookup: Map<string, DiffNode>): DiffNode[] {
+    const descendants = extractFlattenedNodes([parent]).filter((node) => node.id !== parent.id);
+    return descendants.filter((node) => this.isDescendantOf(node, parent.id, lookup) && node.type === 'constraint');
+  }
+
+  private findAncestorNode(
+    node: DiffNode,
+    lookup: Map<string, DiffNode>,
+    type: DiffNode['type']
+  ): DiffNode | null {
+    let currentParentId = node.parentId;
+    while (currentParentId) {
+      const parent = lookup.get(currentParentId) ?? null;
+      if (!parent) {
+        return null;
+      }
+      if (parent.type === type) {
+        return parent;
+      }
+      currentParentId = parent.parentId;
+    }
+    return null;
+  }
+
+  private isDescendantOf(node: DiffNode, ancestorId: string, lookup: Map<string, DiffNode>): boolean {
+    let currentParentId = node.parentId;
+    while (currentParentId) {
+      if (currentParentId === ancestorId) {
+        return true;
+      }
+      const parent = lookup.get(currentParentId) ?? null;
+      currentParentId = parent?.parentId ?? '';
+    }
+    return false;
+  }
+
+  private isForeignKeyConstraintNode(node: DiffNode): boolean {
+    if (node.type !== 'constraint') {
+      return false;
+    }
+
+    const sourceConstraint = node.metadata?.['sourceObject'] as Record<string, unknown> | null;
+    const targetConstraint = node.metadata?.['targetObject'] as Record<string, unknown> | null;
+    const kind = String(sourceConstraint?.['kind'] ?? targetConstraint?.['kind'] ?? '').trim().toUpperCase();
+    return kind === 'FOREIGN KEY';
+  }
+
   private buildInlineDiffHtml(leftText: string, rightText: string, side: 'left' | 'right'): string {
     const left = String(leftText ?? '');
     const right = String(rightText ?? '');
@@ -1763,6 +2110,13 @@ export class App implements OnInit, OnDestroy {
 
   private normalizeDdlLine(value: string): string {
     return String(value ?? '').replace(/[ \t]+$/g, '');
+  }
+
+  private normalizeText(value: string): string {
+    return String(value ?? '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   private definitionOrEmpty(node: DiffNode, sourceToTarget: boolean): string {
@@ -1919,8 +2273,11 @@ export class App implements OnInit, OnDestroy {
       }
       return left.path.localeCompare(right.path);
     })) {
+      if (child.type === 'index' && this.isImplicitConstraintIndex(child)) {
+        continue;
+      }
       const executableChild: DiffNode = { ...child, selectedAction: action };
-      const statement = this.buildExecutableStatement(executableChild);
+      const statement = this.ensureSqlTerminated(this.buildExecutableStatement(executableChild));
       if (statement) {
         statements.push(statement);
       }
@@ -1992,13 +2349,11 @@ export class App implements OnInit, OnDestroy {
     for (const line of foreignKeys) {
       const parsed = this.parseForeignKeyConstraintLine(line);
       if (!parsed) {
-        statements.push(`-- Skipped foreign key: unable to parse ${line}`);
         continue;
       }
 
       const validation = this.validateForeignKeyCompatibility(table, destinationTables, parsed);
       if (!validation.ok) {
-        statements.push(`-- Skipped foreign key ${parsed.name}: ${validation.reason}`);
         continue;
       }
 
@@ -2348,20 +2703,27 @@ export class App implements OnInit, OnDestroy {
 
     const desiredSignature = String(targetRoutineForCreate?.specificName ?? '').trim();
     const currentSignature = String(targetRoutineForDrop?.specificName ?? '').trim();
+    const desiredReturns = String(metadata['targetReturns'] ?? '').trim();
+    const currentReturns = String(metadata['sourceReturns'] ?? '').trim();
     const desiredDefinition = createStatement(targetRoutineForCreate);
     if (!desiredDefinition) {
       return '';
     }
 
-    if (currentSignature && desiredSignature && currentSignature !== desiredSignature) {
+    const returnTypeChanged =
+      routineKind === 'FUNCTION' &&
+      Boolean(currentReturns && desiredReturns) &&
+      this.normalizeText(currentReturns) !== this.normalizeText(desiredReturns);
+
+    if ((currentSignature && desiredSignature && currentSignature !== desiredSignature) || returnTypeChanged) {
       const drop = dropStatement(targetRoutineForDrop);
       if (!drop) {
-        return desiredDefinition;
+        return this.ensureSqlTerminated(desiredDefinition);
       }
-      return [drop, desiredDefinition].join('\n\n');
+      return [this.ensureSqlTerminated(drop), this.ensureSqlTerminated(desiredDefinition)].join('\n\n');
     }
 
-    return desiredDefinition;
+    return this.ensureSqlTerminated(desiredDefinition);
   }
 
   private buildConstraintStatement(node: DiffNode, sourceToTarget: boolean): string {
@@ -2561,7 +2923,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private wrapReplaceStatement(dropStatement: string, createStatement: string): string {
-    return `${dropStatement}\n${createStatement}`.trim();
+    return `${this.ensureSqlTerminated(dropStatement)}\n${this.ensureSqlTerminated(createStatement)}`.trim();
   }
 
   private ensureSqlTerminated(statement: string): string {
@@ -2591,6 +2953,19 @@ export class App implements OnInit, OnDestroy {
 
   private quotedName(value: string): string {
     return `"${String(value ?? '').replace(/"/g, '""')}"`;
+  }
+
+  private isImplicitConstraintIndex(node: DiffNode): boolean {
+    if (node.type !== 'index') {
+      return false;
+    }
+    const metadata = (node.metadata ?? {}) as Record<string, unknown>;
+    const sourceObject = (metadata['sourceObject'] ?? null) as Record<string, unknown> | null;
+    const targetObject = (metadata['targetObject'] ?? null) as Record<string, unknown> | null;
+    const explicitConstraintName = String(metadata['constraintName'] ?? '').trim();
+    const sourceConstraintName = String(sourceObject?.['constraintName'] ?? '').trim();
+    const targetConstraintName = String(targetObject?.['constraintName'] ?? '').trim();
+    return Boolean(explicitConstraintName || sourceConstraintName || targetConstraintName);
   }
 
   private errorMessage(error: unknown): string {

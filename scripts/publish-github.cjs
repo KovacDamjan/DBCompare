@@ -841,11 +841,18 @@ async function main() {
     GH_REPO,
     GH_TOKEN,
     GITHUB_TOKEN: GH_TOKEN,
-    GITHUB_RELEASE_TOKEN: GH_TOKEN,
-    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
-    WIN_CSC_LINK: '',
-    WIN_CSC_KEY_PASSWORD: ''
+    GITHUB_RELEASE_TOKEN: GH_TOKEN
   };
+
+  if (process.platform === 'win32') {
+    childEnv.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+    childEnv.WIN_CSC_LINK = '';
+    childEnv.WIN_CSC_KEY_PASSWORD = '';
+  } else {
+    delete childEnv.CSC_IDENTITY_AUTO_DISCOVERY;
+    delete childEnv.WIN_CSC_LINK;
+    delete childEnv.WIN_CSC_KEY_PASSWORD;
+  }
 
   console.log('[publish] Preflight OK. Running Angular build...');
   let code = run('npx', ['ng', 'build', '--base-href', './'], childEnv);
