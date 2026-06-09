@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const crypto = require('node:crypto');
 let autoUpdater = null;
 try {
@@ -8,6 +9,8 @@ try {
 } catch {
   autoUpdater = null;
 }
+
+const UPDATE_CHECK_INTERVAL_MS = 60 * 1000;
 
 const updateState = {
   supported: Boolean(autoUpdater),
@@ -23,6 +26,7 @@ const updateState = {
 };
 
 let mainWindow = null;
+let updateCheckTimer = null;
 
 function stateFilePath() {
   return path.join(app.getPath('userData'), 'dbcompare-state.json');
@@ -42,6 +46,42 @@ async function writePersistedState(state) {
   const filePath = stateFilePath();
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, JSON.stringify(state, null, 2), 'utf8');
+}
+
+function readAppUpdateConfig() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'app-update.yml'),
+    path.join(app.getAppPath(), 'app-update.yml')
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (!filePath || !fsSync.existsSync(filePath)) {
+        continue;
+      }
+      const raw = fsSync.readFileSync(filePath, 'utf8');
+      const parsed = {};
+      for (const line of raw.split(/\r?\n/)) {
+        const match = line.match(/^\s*([A-Za-z0-9_]+)\s*:\s*(.+?)\s*$/);
+        if (!match) {
+          continue;
+        }
+        const key = String(match[1] || '').trim();
+        const value = String(match[2] || '').trim().replace(/^['"]|['"]$/g, '');
+        if (key) {
+          parsed[key] = value;
+        }
+      }
+      if (parsed.owner && parsed.repo) {
+        return {
+          owner: String(parsed.owner),
+          repo: String(parsed.repo)
+        };
+      }
+    } catch {
+      // Ignore malformed config and continue with the next candidate.
+    }
+  }
+  return null;
 }
 
 function normalizePort(value) {
@@ -608,13 +648,22 @@ function createWindow() {
 }
 
 function setupAutoUpdater() {
-  if (!autoUpdater || !app.isPackaged) {
+  if (!autoUpdater) {
+    setUpdateState({ supported: false, message: 'Auto-update module is not available in this build.' });
+    return;
+  }
+  if (!app.isPackaged) {
     setUpdateState({ supported: false, message: 'Auto-update is available in packaged builds only.' });
+    return;
+  }
+  if (!readAppUpdateConfig()) {
+    setUpdateState({ supported: false, message: 'Auto-update is not configured in this build.' });
     return;
   }
 
   setUpdateState({ supported: true, message: 'Ready to check for updates.' });
-  autoUpdater.autoDownload = false;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
 
   autoUpdater.on('checking-for-update', () => {
     setUpdateState({ checking: true, error: '', message: 'Checking for updates...' });
@@ -662,13 +711,24 @@ function setupAutoUpdater() {
       available: true,
       version: String(info?.version ?? ''),
       progress: 100,
-      message: 'Update downloaded. Restart to install.',
+      message: 'Update downloaded. It will install when the app closes.',
       error: ''
     });
   });
 
   autoUpdater.on('error', (error) => {
     const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
+    if (/app-update\.yml|enoent/i.test(message)) {
+      setUpdateState({
+        supported: false,
+        checking: false,
+        downloading: false,
+        installing: false,
+        error: '',
+        message: 'Auto-update is not configured in this build.'
+      });
+      return;
+    }
     setUpdateState({
       checking: false,
       downloading: false,
@@ -677,6 +737,46 @@ function setupAutoUpdater() {
       message: `Update error: ${message}`
     });
   });
+
+  void autoUpdater.checkForUpdates().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
+    if (/app-update\.yml|enoent/i.test(message)) {
+      setUpdateState({
+        supported: false,
+        checking: false,
+        error: '',
+        message: 'Auto-update is not configured in this build.'
+      });
+      return;
+    }
+    setUpdateState({
+      checking: false,
+      error: message,
+      message: `Update error: ${message}`
+    });
+  });
+
+  if (!updateCheckTimer) {
+    updateCheckTimer = setInterval(() => {
+      void autoUpdater.checkForUpdates().catch((error) => {
+        const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
+        if (/app-update\.yml|enoent/i.test(message)) {
+          setUpdateState({
+            supported: false,
+            checking: false,
+            error: '',
+            message: 'Auto-update is not configured in this build.'
+          });
+          return;
+        }
+        setUpdateState({
+          checking: false,
+          error: message,
+          message: `Update error: ${message}`
+        });
+      });
+    }, UPDATE_CHECK_INTERVAL_MS);
+  }
 }
 
 ipcMain.handle('app:get-info', async () => ({
@@ -780,6 +880,10 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  if (updateCheckTimer) {
+    clearInterval(updateCheckTimer);
+    updateCheckTimer = null;
+  }
   if (process.platform !== 'darwin') {
     app.quit();
   }

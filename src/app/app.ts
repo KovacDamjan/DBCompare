@@ -799,6 +799,71 @@ export class App implements OnInit, OnDestroy {
     return state.supported ? 'Update system ready.' : 'Update system not configured.';
   }
 
+  protected updateBadgeClass(): string {
+    const state = this.updateStatus();
+    if (!state || !state.supported) {
+      return 'update-unknown';
+    }
+    if (state.error) {
+      return 'update-error';
+    }
+    if (state.downloaded) {
+      return 'update-ready';
+    }
+    if (state.available) {
+      return 'update-available';
+    }
+    if (state.checking || state.downloading || state.installing) {
+      return 'update-active';
+    }
+    return 'update-idle';
+  }
+
+  protected updateBannerTitle(): string {
+    const state = this.updateStatus();
+    if (!state) {
+      return 'Update';
+    }
+    if (state.error) {
+      return 'Update error';
+    }
+    if (state.downloaded) {
+      return 'Update downloaded';
+    }
+    if (state.available) {
+      return 'New version available';
+    }
+    if (state.downloading) {
+      return 'Downloading update';
+    }
+    if (state.checking) {
+      return 'Checking updates';
+    }
+    return state.supported ? 'Update system ready' : 'Updates unavailable';
+  }
+
+  protected updateVersionComparisonLabel(): string {
+    const info = this.appInfo();
+    const state = this.updateStatus();
+    const currentVersion = String(info?.version ?? '').trim();
+    const availableVersion = String(state?.version ?? '').trim();
+    if (!currentVersion || !availableVersion) {
+      return '';
+    }
+    if (state && !state.available && !state.downloaded && !state.downloading) {
+      return `v${currentVersion}`;
+    }
+    return `v${currentVersion} -> v${availableVersion}`;
+  }
+
+  protected showUpdateBanner(): boolean {
+    const state = this.updateStatus();
+    if (!state || !state.supported) {
+      return false;
+    }
+    return state.available || state.downloaded || state.downloading || state.checking || Boolean(state.error);
+  }
+
   protected async checkForUpdates(): Promise<void> {
     const api = this.requireApi();
     if (!api) {
