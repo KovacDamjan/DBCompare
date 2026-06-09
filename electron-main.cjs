@@ -786,7 +786,7 @@ async function resolveUnsignedMacUpdateStatus() {
       return;
     }
   } catch {
-    // Fallback to reason below.
+    // Fallback to a generic status below.
   }
 
   setUpdateState({
@@ -796,7 +796,7 @@ async function resolveUnsignedMacUpdateStatus() {
     downloading: false,
     downloaded: false,
     installing: false,
-    message: reason,
+    message: 'Update check unavailable.',
     error: ''
   });
 }
