@@ -842,6 +842,10 @@ ipcMain.handle('file:save-text', async (_event, payload) => {
   };
 });
 
+ipcMain.handle('update:get-status', async () => {
+  return { ...updateState };
+});
+
 ipcMain.handle('update:check-for-updates', async () => {
   if (!autoUpdater) {
     setUpdateState({ supported: false, message: 'Auto-update module is not available in this build.' });
