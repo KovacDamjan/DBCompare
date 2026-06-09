@@ -622,7 +622,6 @@ function githubApiRequestJson(pathname) {
         path: pathname,
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${String(process.env.GH_TOKEN || '').trim()}`,
           'User-Agent': 'DBCompare-update-check',
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28'
@@ -702,147 +701,6 @@ function resolveUniqueFilePath(directory, baseName) {
   return candidate;
 }
 
-function getMacCodeSignStatus() {
-  if (process.platform !== 'darwin') {
-    return { ok: true, reason: '' };
-  }
-
-  const inspect = spawnSync('codesign', ['-dv', '--verbose=4', process.execPath], {
-    encoding: 'utf8'
-  });
-  const output = `${inspect.stdout || ''}\n${inspect.stderr || ''}`;
-
-  if ((inspect.status ?? 1) !== 0) {
-    return { ok: false, reason: 'Unable to verify app code signature.' };
-  }
-
-  if (/signature=adhoc/i.test(output)) {
-    return {
-      ok: false,
-      reason: 'Auto-update on macOS requires a Developer ID signed app (ad-hoc signature detected).'
-    };
-  }
-
-  if (!/Authority=/i.test(output)) {
-    return {
-      ok: false,
-      reason: 'Auto-update on macOS requires a valid signing identity.'
-    };
-  }
-
-  return { ok: true, reason: '' };
-}
-
-async function resolveUnsignedMacUpdateStatus() {
-  const currentVersion = normalizeVersion(app.getVersion?.() ?? '');
-  const checkedAt = new Date().toISOString();
-  setUpdateState({
-    supported: false,
-    checking: true,
-    available: false,
-    downloading: false,
-    downloaded: false,
-    installing: false,
-    lastChecked: checkedAt,
-    error: '',
-    message: 'Checking latest version...'
-  });
-
-  try {
-    const config = readAppUpdateConfig();
-    if (!config?.owner || !config?.repo) {
-      throw new Error('Unable to resolve GitHub owner/repo for update check.');
-    }
-
-    const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
-    const latestVersionRaw = String(release?.json?.tag_name || release?.json?.name || '').trim();
-    const latestVersion = normalizeVersion(latestVersionRaw);
-
-    if (latestVersion && currentVersion && latestVersion === currentVersion) {
-      setUpdateState({
-        supported: false,
-        checking: false,
-        available: false,
-        downloading: false,
-        downloaded: false,
-        installing: false,
-        lastChecked: checkedAt,
-        version: latestVersion,
-        message: 'Updated',
-        error: ''
-      });
-      return;
-    }
-
-    if (latestVersion) {
-      setUpdateState({
-        supported: false,
-        checking: false,
-        available: true,
-        downloading: false,
-        downloaded: false,
-        installing: false,
-        lastChecked: checkedAt,
-        version: latestVersion,
-        message: `Update ${latestVersion} is available.`,
-        error: ''
-      });
-      return;
-    }
-  } catch {
-    // Fallback to a neutral status below.
-  }
-
-  setUpdateState({
-    supported: false,
-    checking: false,
-    available: false,
-    downloading: false,
-    downloaded: false,
-    installing: false,
-    lastChecked: checkedAt,
-    version: currentVersion,
-    message: 'You are on the latest version.',
-    error: ''
-  });
-}
-
-async function downloadLatestDmgFromGithub() {
-  if (process.platform !== 'darwin') {
-    throw new Error('Manual DMG download is only available on macOS.');
-  }
-
-  const config = readAppUpdateConfig();
-  if (!config?.owner || !config?.repo) {
-    throw new Error('Unable to resolve GitHub owner/repo for updates.');
-  }
-
-  const release = await githubApiRequestJson(`/repos/${config.owner}/${config.repo}/releases/latest`);
-  const assets = Array.isArray(release?.json?.assets) ? release.json.assets : [];
-  if (!assets.length) {
-    throw new Error('No assets found on the latest release.');
-  }
-
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const dmgCandidates = assets.filter(
-    (asset) =>
-      typeof asset?.name === 'string' &&
-      asset.name.toLowerCase().endsWith('.dmg') &&
-      typeof asset?.browser_download_url === 'string'
-  );
-  if (!dmgCandidates.length) {
-    throw new Error('Latest release does not contain a DMG asset.');
-  }
-
-  const preferred =
-    dmgCandidates.find((asset) => asset.name.toLowerCase().includes(`-${arch}`)) || dmgCandidates[0];
-
-  const downloadsDir = app.getPath('downloads');
-  const filePath = resolveUniqueFilePath(downloadsDir, String(preferred.name || 'DBCompare.dmg'));
-  await downloadFileWithRedirect(String(preferred.browser_download_url), filePath);
-  return filePath;
-}
-
 function createWindow() {
   const iconPath = app.isPackaged
     ? path.join(process.resourcesPath, 'icons', process.platform === 'darwin' ? 'icon.icns' : 'icon.png')
@@ -895,13 +753,6 @@ function setupAutoUpdater() {
   }
   if (!readAppUpdateConfig()) {
     setUpdateState({ supported: false, message: 'Auto-update is not configured in this build.' });
-    return;
-  }
-
-  const macSignStatus = getMacCodeSignStatus();
-  if (!macSignStatus.ok) {
-    void resolveUnsignedMacUpdateStatus();
-    startFallbackUpdatePolling();
     return;
   }
 
@@ -1005,45 +856,6 @@ function setupAutoUpdater() {
       message: `Update error: ${message}`
     });
   });
-
-  if (!updateCheckTimer) {
-    updateCheckTimer = setInterval(() => {
-      updateCheckTimestamp();
-      void autoUpdater.checkForUpdates().catch((error) => {
-        const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
-        if (/app-update\.yml|enoent/i.test(message)) {
-          setUpdateState({
-            supported: false,
-            checking: false,
-            error: '',
-            message: 'Auto-update is not configured in this build.'
-          });
-          return;
-        }
-        setUpdateState({
-          checking: false,
-          error: message,
-          message: `Update error: ${message}`
-        });
-      });
-    }, UPDATE_CHECK_INTERVAL_MS);
-  }
-}
-
-function startFallbackUpdatePolling() {
-  if (updateCheckTimer) {
-    return;
-  }
-  updateCheckTimer = setInterval(() => {
-    void resolveUnsignedMacUpdateStatus().catch((error) => {
-      const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
-      setUpdateState({
-        checking: false,
-        error: message,
-        message: `Update error: ${message}`
-      });
-    });
-  }, UPDATE_CHECK_INTERVAL_MS);
 }
 
 ipcMain.handle('app:get-info', async () => ({
