@@ -42,7 +42,11 @@ async function patchWindowsExeIcon(context) {
   }
 
   try {
-    const rcedit = require('rcedit');
+    const rceditModule = await import('rcedit');
+    const rcedit = rceditModule?.default || rceditModule?.rcedit || rceditModule;
+    if (typeof rcedit !== 'function') {
+      throw new TypeError('rcedit is not a function');
+    }
     await rcedit(exePath, { icon: iconPath });
     console.log(`[afterPack] Patched Windows exe icon: ${exePath}`);
   } catch (error) {
