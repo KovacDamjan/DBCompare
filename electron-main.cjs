@@ -745,9 +745,9 @@ function createWindow() {
     title: 'DBCompare',
     icon: iconPath,
     show: false,
-    fullscreen: true,
+    fullscreen: false,
     autoHideMenuBar: true,
-    fullscreenable: true,
+    maximizable: true,
     webPreferences: {
       preload: path.join(__dirname, 'electron-preload.cjs'),
       contextIsolation: true,
@@ -766,6 +766,7 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) {
       return;
     }
+    mainWindow.maximize();
     mainWindow.show();
   });
 
