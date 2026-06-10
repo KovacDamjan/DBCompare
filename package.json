@@ -1,6 +1,6 @@
 {
   "name": "dbcompare",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "author": "Damjan Kovac",
   "description": "Desktop database compare tool for PostgreSQL",
   "main": "electron-main.cjs",
