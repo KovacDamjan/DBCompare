@@ -93,6 +93,20 @@ PRIVATE_GIT_USERNAME=<optional-private-git-username>
 PRIVATE_GIT_PASSWORD=<optional-private-git-password>
 ```
 
+Local `.env` file:
+
+```bash
+GH_OWNER=
+GH_REPO=
+GH_TOKEN=
+PRIVATE_GIT_REMOTE=origin
+PRIVATE_GIT_USERNAME=
+PRIVATE_GIT_PASSWORD=
+PUBLISH_CURRENT_TAG=0
+```
+
+`PRIVATE_GIT_USERNAME` and `PRIVATE_GIT_PASSWORD` are only needed when the private git remote uses HTTP(S) authentication. SSH remotes can leave them empty.
+
 `electron-updater` reads the GitHub release channel configured in `package.json -> build.publish`.
 
 ## Notes
