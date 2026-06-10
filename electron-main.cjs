@@ -30,6 +30,8 @@ const updateState = {
 
 let mainWindow = null;
 let updateCheckTimer = null;
+let updateRetryTimer = null;
+let updateCheckInFlight = false;
 
 function stateFilePath() {
   return path.join(app.getPath('userData'), 'dbcompare-state.json');
@@ -613,6 +615,89 @@ function updateCheckTimestamp() {
   setUpdateState({ lastChecked: new Date().toISOString() });
 }
 
+function clearUpdateRetryTimer() {
+  if (updateRetryTimer) {
+    clearTimeout(updateRetryTimer);
+    updateRetryTimer = null;
+  }
+}
+
+function isRetryableUpdateError(message) {
+  const text = String(message ?? '').trim();
+  if (!text) {
+    return false;
+  }
+  if (/app-update\.yml|enoent/i.test(text)) {
+    return false;
+  }
+  return /latest\.yml|404|not found|eai_again|enotfound|etimedout|ecconnreset|network/i.test(text);
+}
+
+function scheduleUpdateRetry() {
+  if (updateRetryTimer || !autoUpdater || !app.isPackaged) {
+    return;
+  }
+
+  updateRetryTimer = setTimeout(() => {
+    updateRetryTimer = null;
+    void runUpdateCheck();
+  }, UPDATE_CHECK_INTERVAL_MS);
+}
+
+function handleUpdateCheckFailure(error) {
+  const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
+  if (/app-update\.yml|enoent/i.test(message)) {
+    clearUpdateRetryTimer();
+    setUpdateState({
+      supported: false,
+      checking: false,
+      available: false,
+      downloaded: false,
+      downloading: false,
+      installing: false,
+      progress: 0,
+      error: '',
+      message: 'Auto-update is not configured in this build.'
+    });
+    return;
+  }
+
+  const retryable = isRetryableUpdateError(message);
+  setUpdateState({
+    checking: false,
+    available: false,
+    downloaded: false,
+    downloading: false,
+    installing: false,
+    progress: 0,
+    version: '',
+    error: message,
+    message: retryable ? `Update metadata unavailable. Retrying in 60 seconds...` : `Update error: ${message}`
+  });
+
+  if (retryable) {
+    scheduleUpdateRetry();
+  } else {
+    clearUpdateRetryTimer();
+  }
+}
+
+async function runUpdateCheck() {
+  if (!autoUpdater || updateCheckInFlight) {
+    return;
+  }
+
+  updateCheckInFlight = true;
+  try {
+    updateCheckTimestamp();
+    await autoUpdater.checkForUpdates();
+  } catch (error) {
+    handleUpdateCheckFailure(error);
+  } finally {
+    updateCheckInFlight = false;
+  }
+}
+
 function githubApiRequestJson(pathname) {
   return new Promise((resolve, reject) => {
     const req = https.request(
@@ -916,6 +1001,7 @@ function setupAutoUpdater() {
     return;
   }
 
+  clearUpdateRetryTimer();
   setUpdateState({ supported: true, message: 'Ready to check for updates.' });
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -926,6 +1012,7 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on('update-available', (info) => {
+    clearUpdateRetryTimer();
     setUpdateState({
       lastChecked: new Date().toISOString(),
       checking: false,
@@ -933,6 +1020,7 @@ function setupAutoUpdater() {
       downloaded: false,
       downloading: false,
       installing: false,
+      progress: 0,
       version: String(info?.version ?? ''),
       message: `Update ${String(info?.version ?? '')} is available.`,
       error: ''
@@ -940,6 +1028,7 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on('update-not-available', () => {
+    clearUpdateRetryTimer();
     setUpdateState({
       lastChecked: new Date().toISOString(),
       checking: false,
@@ -964,6 +1053,7 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on('update-downloaded', (info) => {
+    clearUpdateRetryTimer();
     setUpdateState({
       lastChecked: new Date().toISOString(),
       downloading: false,
@@ -977,45 +1067,10 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on('error', (error) => {
-    const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
-    if (/app-update\.yml|enoent/i.test(message)) {
-      setUpdateState({
-        supported: false,
-        checking: false,
-        downloading: false,
-        installing: false,
-        error: '',
-        message: 'Auto-update is not configured in this build.'
-      });
-      return;
-    }
-    setUpdateState({
-      checking: false,
-      downloading: false,
-      installing: false,
-      error: message,
-      message: `Update error: ${message}`
-    });
+    handleUpdateCheckFailure(error);
   });
 
-  updateCheckTimestamp();
-  void autoUpdater.checkForUpdates().catch((error) => {
-    const message = error instanceof Error ? error.message : String(error ?? 'Unknown update error');
-    if (/app-update\.yml|enoent/i.test(message)) {
-      setUpdateState({
-        supported: false,
-        checking: false,
-        error: '',
-        message: 'Auto-update is not configured in this build.'
-      });
-      return;
-    }
-    setUpdateState({
-      checking: false,
-      error: message,
-      message: `Update error: ${message}`
-    });
-  });
+  void runUpdateCheck();
 }
 
 ipcMain.handle('app:get-info', async () => ({
@@ -1114,7 +1169,7 @@ ipcMain.handle('update:check-for-updates', async () => {
     setUpdateState({ supported: false, message: 'Auto-update module is not available in this build.' });
     return { ...updateState };
   }
-  await autoUpdater.checkForUpdates();
+  await runUpdateCheck();
   return { ...updateState };
 });
 
@@ -1153,5 +1208,6 @@ app.on('window-all-closed', () => {
     clearInterval(updateCheckTimer);
     updateCheckTimer = null;
   }
+  clearUpdateRetryTimer();
   app.quit();
 });
